@@ -105,16 +105,74 @@ index 3ffcedf1b8..26f4687d63 100644
      fftools/textformat/tf_compact.o   \
 diff --git a/fftools/ptvencoder-changelog.md b/fftools/ptvencoder-changelog.md
 new file mode 100644
-index 0000000000..668ee65a69
+index 0000000000..117d785fcf
 --- /dev/null
 +++ b/fftools/ptvencoder-changelog.md
-@@ -0,0 +1,6827 @@
+@@ -0,0 +1,6885 @@
 +# ptvencoder version history
 +
 +Per-release notes, extracted verbatim from the `ptvencoder.c` header on 2026-07-03
 +(the in-code block had grown to ~190 comment lines). **Add new release notes HERE,**
 +keep only the current `PTVENCODER_VERSION` define in the source. This file is part of
 +the v2 `0001` patch (additive, travels with the source to the build box).
++
++## 2.2.4 — release: 2.2.4-pre7 unchanged, version only
++
++**Same code as 2.2.4-pre7** (adaptive-2.2 f1d5ceb10f), whose running code is 2.2.4-pre6's (pre7 changed only `-h` and the
++legend text); only `PTVENCODER_VERSION` changes. Released by the written criteria (owner 2026-11-20: "release needs to keep
++channels stable and in a/v sync"), not by sign-off. What makes it the release:
++- **Soak of pre6** (2026-11-29 ~05:22 CET -> 2026-11-30 05:42 CET, 24 h incl. the US night) on the soak tier live-transcoder (8) +
++  tmtg-cow-transcoder-1 (64) + tmtg-cow-transcoder-2 (29) = 101 channels, every one on its first start: 0 unexpected exits,
++  0 sync_check restarts, 0 fatal, 0 rung divergence, 0 SELFHEAL, 0 unclean, 0 held-4 s; 1487 sync-check verdicts in sync,
++  0 `[PTV-SYNCCHK] STEPPED`; 0 of 101 channels beyond +-25 ms at the end. Every lip-sync reading beyond +-25 ms explained, each
++  a single 10 s reading with the next one back in sync, except PATRIOT-LVTV_Portugal (-31/-26 for 20 s while the source
++  flapped after a 254 s loss; the 2.2.0 control read +384 -> +5 over 2 min): source events (corrupt pictures on Curiosity_* /
++  Catholic_History, audio label steps on Greater_Love_TV / UPTV / The_F1rst_TV, the TruBLU PCR jump; UPTV -1399 read -865 on
++  the 2.2.0 control in the same second) and 7 one-frame samples (-33 ms) on cow-2 REVn in0 (T-536 class; the 2.2.0 control
++  had 501 readings beyond 25 ms there the same day).
++- **T-540 live:** cow-2 MV_2x2_TruBlue in1, about 34 late-slot re-locks on 11-29, every reading within +-10 ms except two single
++  readings (+45, +78) where the source audio stepped back 43 ms in the same second; the 2.2.0 control on cor-2 read up to
++  +-108 ms for 20-40 s at the same moments.
++- **pre6 gate** (12 lanes, kit cb24587, media-v55): 438 runs, 0 regressions vs pre5; the only FAILs the 2 accepted SCTE-35
++  KNOWN lead-outage keys.
++- **What 2.2.4 brings over 2.2.3:** the sound continues through a video-only outage (T-529) and when it comes back inside a
++  video-only hold (T-535); no output PTS hole at a small label step on film / slower sources (T-504, holes part); a mosaic slot
++  with a sliding phase keeps its sound in place (T-536); a stream whose labels flip bit 32 lands back by its partner (T-537); a
++  starved mosaic slot keeps its sound with its pictures (T-540); `-h` lists every option and the legend names every log line
++  (T-541).
++- Known, not blocking: T-538 (single-input status meter decay after a new-domain hole), T-539 (design question), the T-504
++  damage-era 2:1 part, a film lip-sync judge; T-533 still not exercised live.
++
++## 2.2.4-pre7 — 2.2.4-pre6 + `-h` lists every option, the legend names every log line (T-541, text only)
++
++**Text only, no behaviour change: the code that runs is 2.2.4-pre6's.** The release docs audit (owner 2026-11-29: "we need
++to take care of these things with every release") compared `-h`, `-log-legend` and the operator guide with the code. `-h`
++named 28 of the 54 options: none of the source-handling options (`-regulate`, `-start_on`, `-slot_wait`, `-wait_input`,
++`-stall_min`, `-lost_after`, `-reopen_backoff`, `-hold`, `-freeze_max`, `-bars_shift`, `-bars_dim_after`,
++`-fallback_rebind`, `-bind_report`), the audio rules, `-init_hw_device`, `-t`, `-ladder` or the compatibility options that
++do nothing. `-log-legend` did not name 7 PTV_DIAG lines seen in the soak logs (`[PTV-ASTEP]`/`[PTV-AFLOW]`,
++`[PTV-DOORDBG]`, `[PTV-RJTRACE]`, `[PTV-BANK]`, `[PTV-GATE]`, `[PTV-H0]`) or the test-only tags. Both are added; the
++start-up legend (the compact one every channel prints) and every log line are unchanged, so sync_check reads the same.
++Checked by the kit's `tools/docaudit.py`: 2.2.4-pre6 FAIL (33 options, 7 tags) -> PASS. The operator guide
++(analysis/ptvencoder-usage.md, Confluence page 349634561 v8) is updated to this release.
++
++## 2.2.4-pre6 — 2.2.4-pre5 + a starved mosaic slot keeps its sound with its pictures (T-540)
++
++**T-540 — the sound of a starved mosaic slot follows its pictures again.** cow-2 MV_2x2_TruBlue in0 (2.2.4-pre5,
++2026-11-28): after a regulator re-entry the source ran ~-4600 ppm with the slot's buffer empty; each picture came a little
++later than the one before (up to 2 ticks late before the slot re-locks, +100 ms every ~20 s) while the sound stayed: status
++lipsync +33..+48 ms (audio early) for 40 s. cor-2 runs the same mosaic on 2.2.0 and stayed within +-25 ms through the same
++source events. Cause: 2.2.4-pre4 (T-536) placed the sound on the 60 s mean of the pictures' place INSIDE the pick window only;
++pictures shown past it moved nothing. Now the sound follows their lateness past the mean (1/8 a picture, ~0.27 s, up to
++0.5 s late; inside the window nothing changes from pre4/pre5), and a lag step takes that lateness in — 2.2.3 carried it
++across the step and put the sound 50..78 ms behind the pictures at every re-lock. The slot's lipsync= meter re-seeds its
++video side on the realized lag whenever this moves the sound half an audio frame (it read the 30 s picture average trailing
++the ramp: -47..-59 ms with the first candidate, +24..+40 ms on 2.2.3, the ruler ~+1).
++
++Key `mv-t540/starve` (kit cb24587, media-v55 `4e9fd1272c9e`: the production 1x2, every source 1.1 % slow, 190 s; every
++10 s window within +-25 ms, every marker within +-40, the meter on the ruler): 2.2.4-pre5 FAIL (windows +51 ms, markers
+++93) -> PASS (windows <= +15 ms, markers <= +36, meter -2.0 ms vs ruler +0.9); 2.2.3 FAIL (markers -75 at every re-lock,
++meter -11.0 vs ruler -1.6 over the run). Also at 1.5 % slow: windows <= +14.5 ms, markers <= +31.
 +
 +## 2.2.4-pre5 — 2.2.4-pre4 + a stream whose labels flip bit 32 lands back by its partner (T-537)
 +
@@ -6938,7 +6996,7 @@ index 0000000000..668ee65a69
 +via the banner / `-version`.
 diff --git a/fftools/ptvencoder.c b/fftools/ptvencoder.c
 new file mode 100644
-index 0000000000..14e3d6884c
+index 0000000000..86b412cb69
 --- /dev/null
 +++ b/fftools/ptvencoder.c
 @@ -0,0 +1,8019 @@
@@ -6991,7 +7049,7 @@ index 0000000000..14e3d6884c
 +const char program_name[] = "ptvencoder";
 +const int  program_birth_year = 2026;
 +
-+#define PTVENCODER_VERSION "2.2.4-pre5"   /* bump per release; notes go in ptvencoder-changelog.md */
++#define PTVENCODER_VERSION "2.2.4"   /* bump per release; notes go in ptvencoder-changelog.md */
 +#define PTV_FRAME_QDEPTH 48    /* decode->output jitter buffer (frames); holds the pre-roll cushion */
 +int     g_diag;
 +/* A/V common-mode lock: the video frame-synchronizer's dup/drop makes the house
@@ -30269,10 +30327,10 @@ index 0000000000..4a0614cfdc
 +#endif /* FFTOOLS_PTVENCODER_LANG_H */
 diff --git a/fftools/ptvencoder_legend.c b/fftools/ptvencoder_legend.c
 new file mode 100644
-index 0000000000..18046fa2c5
+index 0000000000..d57b48d616
 --- /dev/null
 +++ b/fftools/ptvencoder_legend.c
-@@ -0,0 +1,833 @@
+@@ -0,0 +1,870 @@
 +#include <stdio.h>
 +#include <stdlib.h>
 +#include <string.h>
@@ -30321,7 +30379,7 @@ index 0000000000..18046fa2c5
 +        "  audio (per output stream N):\n"
 +        "    -map K:a:n          add a transcoded audio track from input K\n"
 +        "    -af / -filter:a:N   audio filtergraph (default aresample=async=1000)\n"
-+        "    -c:a:N -b:a:N -ac:a:N   encoder / bitrate / channels per track\n"
++        "    -c:a:N -b:a:N -ac:a:N -ar:a:N   encoder / bitrate / channels / rate per track; -codec = -c\n"
 +        "    -an                 no audio (suppresses auto-selected audio when no -map is given)\n"
 +        "  passthrough / output:\n"
 +        "    -map K:s|K:d -c copy   copy subtitle / data (incl. SCTE-35) streams through\n"
@@ -30380,7 +30438,36 @@ index 0000000000..18046fa2c5
 +        "                        The startup [PTV-PID] lines print the whole plan.\n");
 +    av_log(NULL, AV_LOG_INFO,
 +        "    -f <mux>            output format (default: guessed; mpegts for udp://...)\n"
-+        "    -stats_period <s>   progress-line interval (default 1)\n"
++        "    -t <dur>            bound the run by output media time, then exit 0 (after -i)\n"
++        "    -ladder L:WxH|autoxH:VB[:AB]@IP:PORT,...  one output block per rung from a template block\n"
++        "                        ending in ladder://?<udp query> (2.2; companions -max_res -deint\n"
++        "                        -timestamp_overlay -gap -lo_at -b:a:lo -b:a:hi; [PTV-LADDER] logs it)\n");
++    av_log(NULL, AV_LOG_INFO,
++        "  source handling (global, before the first output):\n"
++        "    -regulate <dur>     read every udp:// input at its PCR time + this delay (default 0.5s, 0 = off)\n"
++        "    -start_on <when>    video (single input) | any | all (mosaic, default any)\n"
++        "    -slot_wait <dur>    mosaic: wait this long for every slot, then start with the live ones\n"
++        "                        (default 3s; inf; -regulate adds its delay)\n"
++        "    -wait_input <dur>   give up (exit 1) if the input has no video after this long (default inf)\n"
++        "    -stall_min <dur>    content gone + input silent this long = STALLED (default 3s)\n"
++        "    -lost_after <dur>   no video packets this long = LOST, the input is reopened (default 30s)\n"
++        "    -reopen_backoff <l> seconds between input attempts, the last repeats (default 1,2,5,10,30)\n"
++        "    -hold <pic>         picture while the input is gone: bars (default: frozen, then EBU 75 %% bars)\n"
++        "                        | freeze (frozen, then black) | black | slate:<image>\n"
++        "    -freeze_max <dur>   frozen picture this long, then the hold picture (default 5s; inf = keep)\n"
++        "    -bars_shift <dur>   move the bars / slate 4 px once per period, 8 positions (default 60s; 0 = off)\n"
++        "    -bars_dim_after <d> bars at 50 %% after this much hold (default off)\n"
++        "    -fallback_rebind <d> wrapper fallback start: exit 5 once the input is live this long (re-probe)\n"
++        "    -bind_report <dur>  dry run: open the inputs, print every output stream's PID and source, exit\n"
++        "    -audio_lang_override KEY:LANG,...  audio rules: relabel source languages first\n"
++        "    -audio_codec_pref <list>  audio rules: survivor codec order (default eac3,ac3,aac,mp2,mp3)\n"
++        "    -audio_dedup on|off  audio rules: collapse same-programme duplicates (default on)\n"
++        "    -audio_dedup_chan_strict  audio rules: the channel count also splits duplicate groups\n"
++        "    -init_hw_device cuda=cuda:N  bind decode, filters and encode to GPU N\n"
++        "    -nostats            no progress line · -hide_banner: no banner and start-up legend\n"
++        "    -stats_period <s>   progress-line interval (default 1; the fleet uses 10)\n"
++        "  accepted for ffmpeg compatibility, no effect: -y -n -v -loglevel -stats -filter_hw_device\n"
++        "    -fps_mode -avoid_negative_ts -max_muxing_queue_size -abort_on (logging is always info)\n"
 +        "    -log-legend         describe every log field/line (also printed once at startup), then exit\n"
 +        "    -version, -h\n"
 +        "\n"
@@ -30943,6 +31030,14 @@ index 0000000000..18046fa2c5
 +        "                 where an A/V offset enters\n"
 +        "  [PTV-LIPSYNC]  (single input) per-track err = the ring-paired offset (picture vs sound, + = audio late);\n"
 +        "                 a mosaic slot's lip sync is its inK:lipsync on the mv stats line\n"
++        "  [PTV-ASTEP]    audio label steps > 5 ms: 'in-pts step' before the graph, 'sink-pts step' after it\n"
++        "                 (a run of in-pts steps of +33/+66 ms = the source's audio labels jitter); [PTV-AFLOW] =\n"
++        "                 the per-track content-flow ledger\n"
++        "  [PTV-DOORDBG]  the record door's state per picture around a hold (door / active / fresh / hold, depth)\n"
++        "  [PTV-RJTRACE]  the rejoin's output trace (src / content / vpts / rj_off / h0) after a source returns\n"
++        "  [PTV-BANK]     AUTO-BANK state · [PTV-GATE] delivery-gate internals · [PTV-H0] a mosaic slot's h0\n"
++        "test-only lines ([PTV-TEST], [PTV-CCTEST], [PTV-MUXTEST], [PTV-MUXDIAG]) appear only with their\n"
++        "  PTV_TEST_* / PTV_CCTEST_* / PTV_MUXTEST_* / PTV_MUXDIAG variables, never on fleet channels\n"
 +        "defaults (2.1): the program timeline (one classifier per input, the record door, mosaic frame\n"
 +        "  synchronizers) + WUCR occupancy pacing + REPRIME fast refill + ADAPTIVE cushion + delivery\n"
 +        "  gate (single & mosaic) + AUTO-BANK + clock-follow + cadence decimation are all ON — no env\n"
@@ -31108,10 +31203,10 @@ index 0000000000..18046fa2c5
 +}
 diff --git a/fftools/ptvencoder_mv.c b/fftools/ptvencoder_mv.c
 new file mode 100644
-index 0000000000..f7dcbf390a
+index 0000000000..81c2d59090
 --- /dev/null
 +++ b/fftools/ptvencoder_mv.c
-@@ -0,0 +1,1271 @@
+@@ -0,0 +1,1303 @@
 +#include <stdio.h>
 +#include <stdlib.h>
 +#include <string.h>
@@ -31225,6 +31320,10 @@ index 0000000000..f7dcbf390a
 +                                                     * lag), summed per 10 s bin; the newest bin opened at ph_wc */
 +    int     ph_cnt[6];                              /* ... pictures per bin */
 +    int     ph_n;                                   /* ... bins so far (0 = none: re-seeded at a re-lock) */
++    int64_t ph_mean;                                /* ... their mean */
++    int64_t late;                                   /* 2.2.4 T-540: how much later than that mean the shown pictures
++                                                     * land past the pick window (a 1/8 average; 0 inside it) */
++    int64_t late_seed;                              /* ... where it stood when the sensor's video side was last seeded */
 +} MvTlSlot;
 +
 +/* TEST-ONLY (PTV_TEST_MVSTEP_AT=K:FILE[:MS], 2.2.3 T-523): slot K's lag steps take their boundary at the first flash of the
@@ -31306,7 +31405,10 @@ index 0000000000..f7dcbf390a
 +    s->nmin      = 0;                               /* the depth history read the old lag: 60 s of fresh evidence
 +                                                     * before the next drift step (one 0.7 s source hole stepped
 +                                                     * +40 ms every 10 s to +240 ms: Curiosity replay) */
-+    atomic_store_explicit(&c->inputs[k].tl_nlag_us, s->real + (lag - s->lag), memory_order_relaxed);
++    /* 2.2.4 T-540: the step takes in how late the pictures were (a re-lock moves the lag to where they land): the sound
++     * keeps only their place in the window across it. Carried as well, a slot whose pictures were 60 ms late re-locked
++     * +88 ms and the sound went 60 ms past them (2.2.3, -1.5 % slow starved slot: -50..-78 ms at every re-lock) */
++    atomic_store_explicit(&c->inputs[k].tl_nlag_us, s->real - s->late + (lag - s->lag), memory_order_relaxed);
 +    /* a step down: the picture skips from the old due line (the boundary less the step) to the boundary, the sound too */
 +    atomic_store_explicit(&c->inputs[k].tl_skip_us, s->skip_from < s->nat && h0 != AV_NOPTS_VALUE ? s->skip_from + h0 : INT64_MAX,
 +                          memory_order_relaxed);
@@ -31316,7 +31418,9 @@ index 0000000000..f7dcbf390a
 +/* the first picture at or past the boundary is shown: the step is the slot's lag from now on */
 +static void mv_tl_commit(CompositorCtx *c, int k, MvTlSlot *s)
 +{
-+    s->real    += s->nlag - s->lag;
++    s->real    += s->nlag - s->lag - s->late;       /* the step took the lateness in (T-540, above) */
++    s->late     = 0;
++    s->late_seed = 0;
 +    s->lag      = s->nlag;
 +    s->stepping = 0;
 +    s->gapstep  = 0;
@@ -31533,10 +31637,20 @@ index 0000000000..f7dcbf390a
 +             * The window = the last 60 s (6 bins of 10 s); re-seeded at a re-lock (a new phase), not at a drift step
 +             * (the walk goes on across it).
 +             * Only a picture on its place counts (2.2.3 T-518: a backlog's late pictures realize no lag — 3.8 s of them
-+             * walked the average +126 ms; two pictures labelled 29 pictures old moved it 30 ms) */
++             * walked the average +126 ms; two pictures labelled 29 pictures old moved it 30 ms).
++             * 2.2.4 T-540: ... but a picture shown PAST the window is late, and its sound with it: a starved slot (its
++             * source slower than the house, the buffer empty) shows each picture a little later than the one before, up
++             * to 2 ticks late before it re-locks (above). Those pictures entered nothing, the sound stayed on the mean
++             * and played up to 48 ms early until the re-lock (cow-2 TruBlue in0, -4600 ppm after a regulator re-entry:
++             * +33..+48 ms for 40 s; 2.2.0 followed them). The sound follows them again — their lateness past the mean,
++             * up to 0.5 s late (beyond that a backlog, T-518) — 1/8 a picture (~0.27 s): 2.2.3's 1/32 (~1 s) trailed
++             * the ramp by its slope x 1 s and the sound sat 15..24 ms early on every 10 s (t540key, -1.1 % slow:
++             * 7.6 ms/s). The late part decays the same way once the pictures are back in the window; a step takes it
++             * in (mv_tl_step) */
 +            {
-+                int64_t dev = smp - s->lag, c2 = FFMIN(half, s->cad / 2);
-+                if (dev >= -c2 - 2000 && dev <= s->cad - c2 + 2000) {
++                int64_t dev = smp - s->lag, c2 = FFMIN(half, s->cad / 2), w = FFMAX(c->tick_dur_us, s->cad);
++                int in = dev >= -c2 - 2000 && dev <= s->cad - c2 + 2000;
++                if (in) {
 +                    int64_t sum = 0;
 +                    int x, nb, cnt = 0;
 +                    if (!s->ph_n || now_us - s->ph_wc >= 10000000) {
@@ -31552,7 +31666,20 @@ index 0000000000..f7dcbf390a
 +                        sum += s->ph_sum[x];
 +                        cnt += s->ph_cnt[x];
 +                    }
-+                    s->real = s->lag + sum / cnt;
++                    s->ph_mean = sum / cnt;
++                }
++                if (in || dev <= 500000) {
++                    if (!s->stepping)               /* the pictures before a step's boundary: the step takes it in */
++                        s->late += av_clip64((in ? 0 : FFMAX(dev - s->ph_mean, 0)) - s->late, -w, w) / 8;
++                    s->real = s->lag + s->ph_mean + s->late;
++                    /* ... and the sensor's video side with it: the sound is re-placed (its side re-seeded) each time
++                     * this moves it half an audio frame, while the video side averaged the pictures over 30 s and
++                     * trailed the ramp — lipsync= -47..-59 ms on the starved slot whose ruler read +5 (t540key; 2.2.3
++                     * read +24..+40 there). Re-seeded on the realized lag at the same steps (T-515's seed) */
++                    if (llabs(s->late - s->late_seed) >= 10000) {
++                        s->late_seed = s->late;
++                        s->reseed    = 1;
++                    }
 +                }
 +            }
 +        }
