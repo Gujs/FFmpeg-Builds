@@ -105,16 +105,54 @@ index 3ffcedf1b8..26f4687d63 100644
      fftools/textformat/tf_compact.o   \
 diff --git a/fftools/ptvencoder-changelog.md b/fftools/ptvencoder-changelog.md
 new file mode 100644
-index 0000000000..7e924f2184
+index 0000000000..ec76cf5ba8
 --- /dev/null
 +++ b/fftools/ptvencoder-changelog.md
-@@ -0,0 +1,6904 @@
+@@ -0,0 +1,6942 @@
 +# ptvencoder version history
 +
 +Per-release notes, extracted verbatim from the `ptvencoder.c` header on 2026-07-03
 +(the in-code block had grown to ~190 comment lines). **Add new release notes HERE,**
 +keep only the current `PTVENCODER_VERSION` define in the source. This file is part of
 +the v2 `0001` patch (additive, travels with the source to the build box).
++
++## 2.2.5 — release: 2.2.5-pre2 unchanged, version only
++
++**Same code as 2.2.5-pre2** (adaptive-2.2 60f99a8a87); only `PTVENCODER_VERSION` changes. 2.2.5 = 2.2.4 + T-547 / T-542
++(2.2.5-pre1: a return after a loss is one program event; the fill follows the output clock) + T-553 (2.2.5-pre2: follower
++rungs keep the picture rung 0 shows). Released by the written criteria (owner 2026-11-20), not by sign-off:
++- **Soak of pre2** (2026-12-04 ~19:35 CET -> 2026-12-06 12:11 CET, ~40.5 h incl. two US nights) on the soak tier live-transcoder (8)
++  + tmtg-cow-transcoder-1 (64) + tmtg-cow-transcoder-2 (29) = 101 channels, plus perception-glo-transcoder-8 (23 glo mirrors,
++  from 2026-12-06 08:43 GMT): every channel on its first start, 0 cores, 0 restarts, 0 fatal, 0 unclean, 0 `[PTV-RUNG]`
++  (2.2.5-pre1: 10 in 30 h = T-553), 0 sync-check desync verdicts; 5502 sync-check verdicts in sync. 1.87 M lip-sync
++  readings, 202 beyond +-25 ms on 20 channels, all but the two runs below single 10 s readings at a source event (corrupt
++  pictures or sound, source audio label steps, stalls, losses).
++- **10 `[PTV-SYNCCHK] STEPPED`, all the corrector doing its job:** cow-1 Law&Crime 2026-12-05 18:41 local, a real source
++  audio step back (-149/-170 ms, "the audio REPEATS") after a 12 s video loss: stepped -170 ms 4.1 s after the event, in sync
++  3 s later (the cor-1 control on the same feed stayed -172 ms). glo-8 AlrightTV x9: the T-544 pattern (relabel -1.5 s, the
++  repair undone in legs) — each leg stepped within ~3-6 s (2.2.4 in production: off for 5 + 21 min).
++- **One long run:** cow-2 MV_2x2_TruBlue slot in1 (the same Law&Crime feed) read -170 ms for ~10 min after that step; the
++  cor-2 control (2.2.0) read -156..-163 for 13 min on the same event — no worse than before; a mosaic slot has no quick
++  correction yet (T-561, 2.3).
++- **One `[PTV-FRAMEQ]` episode:** the same mosaic, 2026-12-05 15:17:25 CST, 30 pictures over 1.0 s while slot in1's source
++  flapped (corrupt, no signal, a 6 s audio hole, a +1 s label step); the cor-2 control (2.2.0) logged the identical episode
++  in the same second.
++- **One `[PTV-SELFHEAL]`:** glo-8 Unique_TV 2026-12-06 11:00:44 — a bursty, regulated source running ~-1.4 % that clock
++  follow had locked at +1.6 % for 4 min drained the frame queue; one re-prime, ~13 repeated pictures, lip sync 0 throughout.
++  Production shows the same on every build: in 2.5 days 61 SELFHEALs during a clock lock on 7 glo channels running
++  pre-2.2, 2.2.0, 2.2.2 and 2.2.4, incl. glo-1 Unique_TV on 2.2.0 at +1.7 % (T-562).
++- **Gates:** 2.2.5-pre1 full gate 0 regressions vs 2.2.4; 2.2.5-pre2 ladder subset 23/23 PASS (owner's choice for a queue-size
++  change).
++
++## 2.2.5-pre2 — 2.2.5-pre1 + follower rungs keep the picture rung 0 shows (T-553)
++
++- **T-553: follower rungs get 32 more frame-queue slots than rung 0** (`PTV_RF_SLACK`). A follower takes each picture after
++  rung 0 did. At equal capacity, rung 0 at its cap (it pushes blocking under the bank / a deep prime) let the decode hand
++  every follower the next picture before it had taken this tick's, and drop-oldest dropped exactly the picture rung 0
++  showed. Case: cow-1 Western_Bound 2026-12-03 13:21 CST (2.2.5-pre1 soak), after a fast PID flip-back with the bank
++  armed: `[PTV-FRAMEQ] 892 pictures dropped over 59.7 s`, rungs 1-5 repeated ~450 ticks a minute (visible stutter on the
++  lower renditions); rung 0 and lip sync fine. Same code since T-498 (2.2.2). Single input with rung follow only.
++- No other change.
 +
 +## 2.2.5-pre1 — a return after a loss is ONE program event (re-acquire, phase 1); the fill follows the output clock (T-542)
 +
@@ -7015,10 +7053,10 @@ index 0000000000..7e924f2184
 +via the banner / `-version`.
 diff --git a/fftools/ptvencoder.c b/fftools/ptvencoder.c
 new file mode 100644
-index 0000000000..b5610f7e1b
+index 0000000000..730f7ab3e3
 --- /dev/null
 +++ b/fftools/ptvencoder.c
-@@ -0,0 +1,8019 @@
+@@ -0,0 +1,8023 @@
 +/*
 + * ptvencoder — purpose-built live MPEG-TS re-encoder on a house-clock timing engine.
 + * Architecture & design: analysis/ptvencoder-functional-spec.md
@@ -7068,7 +7106,7 @@ index 0000000000..b5610f7e1b
 +const char program_name[] = "ptvencoder";
 +const int  program_birth_year = 2026;
 +
-+#define PTVENCODER_VERSION "2.2.5-pre1"   /* bump per release; notes go in ptvencoder-changelog.md */
++#define PTVENCODER_VERSION "2.2.5"   /* bump per release; notes go in ptvencoder-changelog.md */
 +#define PTV_FRAME_QDEPTH 48    /* decode->output jitter buffer (frames); holds the pre-roll cushion */
 +int     g_diag;
 +/* A/V common-mode lock: the video frame-synchronizer's dup/drop makes the house
@@ -13587,7 +13625,11 @@ index 0000000000..b5610f7e1b
 +        av_thread_message_queue_set_free_func(audio_q[k], free_pkt_msg);
 +    }
 +    for (r = 0; r < n_rung; r++) {
-+        if ((ret = av_thread_message_queue_alloc(&rung[r].frame_q, g_cp.frameq_cap, sizeof(AVFrame *))) < 0) goto end;
++        /* T-553: a follower rung (single input, rung follow) gets PTV_RF_SLACK more room than rung 0 — it takes each
++         * picture after rung 0 did, so at rung 0's cap it must still hold the one rung 0 shows */
++        if ((ret = av_thread_message_queue_alloc(&rung[r].frame_q, g_cp.frameq_cap +
++                                                 (r > 0 && g_rung_follow && !multiview ? PTV_RF_SLACK : 0),
++                                                 sizeof(AVFrame *))) < 0) goto end;
 +        av_thread_message_queue_set_free_func(rung[r].frame_q, free_frame_msg);
 +        if ((ret = av_thread_message_queue_alloc(&rung[r].mux_q, PTV_QDEPTH, sizeof(AVPacket *))) < 0) goto end;
 +        av_thread_message_queue_set_free_func(rung[r].mux_q, free_pkt_msg);
@@ -15040,10 +15082,10 @@ index 0000000000..b5610f7e1b
 +}
 diff --git a/fftools/ptvencoder.h b/fftools/ptvencoder.h
 new file mode 100644
-index 0000000000..4929f81130
+index 0000000000..ce658f92f5
 --- /dev/null
 +++ b/fftools/ptvencoder.h
-@@ -0,0 +1,2388 @@
+@@ -0,0 +1,2393 @@
 +#ifndef FFTOOLS_PTVENCODER_H
 +#define FFTOOLS_PTVENCODER_H
 +
@@ -15936,6 +15978,11 @@ index 0000000000..4929f81130
 + * it does not have (its queue dropped it) is a repeat of its last one. The master never waits for a follower.
 + * PTV_NO_RUNG_FOLLOW=1 reverts (every rung its own clock). Single input, live, 2+ rungs; the mosaic composes once. */
 +#define PTV_RF_N 1024                /* records kept: a follower this many ticks behind skips forward */
++#define PTV_RF_SLACK 32              /* 2.3 T-553: a follower's frame queue holds this many pictures more than rung 0's. At
++                                     * the same capacity, rung 0 at its cap (blocking push: bank / deep prime) let the decode
++                                     * hand every follower one more picture per tick before it had taken this tick's, and
++                                     * drop-oldest dropped exactly the picture rung 0 was showing (cow-1 Western_Bound
++                                     * 2026-12-03: rungs 1-5 repeated ~25 % of ticks for 60 s, 892 pictures dropped) */
 +typedef struct RungRec {
 +    int64_t vpts;                    /* the output tick */
 +    int64_t seq;                     /* the picture's serial (frame metadata ptv_seq; -1 = none) */
