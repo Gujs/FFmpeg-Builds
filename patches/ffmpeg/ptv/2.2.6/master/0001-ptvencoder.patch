@@ -105,16 +105,88 @@ index 3ffcedf1b8..26f4687d63 100644
      fftools/textformat/tf_compact.o   \
 diff --git a/fftools/ptvencoder-changelog.md b/fftools/ptvencoder-changelog.md
 new file mode 100644
-index 0000000000..8495c968c5
+index 0000000000..af8e65a5dd
 --- /dev/null
 +++ b/fftools/ptvencoder-changelog.md
-@@ -0,0 +1,6914 @@
+@@ -0,0 +1,6986 @@
 +# ptvencoder version history
 +
 +Per-release notes, extracted verbatim from the `ptvencoder.c` header on 2026-07-03
 +(the in-code block had grown to ~190 comment lines). **Add new release notes HERE,**
 +keep only the current `PTVENCODER_VERSION` define in the source. This file is part of
 +the v2 `0001` patch (additive, travels with the source to the build box).
++
++## 2.2.6 — release: 2.2.6-pre1 unchanged, version only
++
++**Same code as 2.2.6-pre1** (adaptive-2.2 273dacc223); only `PTVENCODER_VERSION` changes. 2.2.6 = 2.2.5 + T-562 (a regulated
++input follows only its PCR clock measure, never the video estimate) + T-552 c (the log names the `-regulate` a bursty channel
++needs). Released by the written criteria (owner 2026-11-20), not by sign-off:
++- **Soak of pre1** (2026-12-06 ~21:45 CET -> 2026-12-07 21:52 CET, ~24 h incl. a US night) on the soak tier live-transcoder (8) +
++  tmtg-cow-transcoder-1 (64) + tmtg-cow-transcoder-2 (29) + perception-glo-transcoder-8 (23 glo mirrors) = 124 channels:
++  139 starts, 0 crashes, 0 RUNG, 9 SELFHEAL, 14 FRAMEQ, 69 STEPPED (all glo-8 corrupt sources), lip sync off by more than
++  25 ms in 1141 of 1 049 406 readings (0.11 %).
++- **The fix holds:** every clock lock (783) was measured on the source's PCR; none came from the video estimate. glo-8
++  Unique_TV (the T-562 case): no clock lock in 24 h. Its production twin on 2.2.5 (glo-1, same source, same `-regulate 11`)
++  locked +19 080 ppm on the video estimate 35 s after a restart on 2026-12-07 20:35 CET, then a false SELFHEAL and 51 repeated
++  pictures, and -9 420 ppm again at 21:45 — the bug this release fixes.
++- **Every event matches the same-source production control on 2.2.5 or is a known open item:** frame-queue drops
++  (`[PTV-FRAMEQ]`) = timestamp holes on the wire, each logged in the same second by glo-2 / glo-3 (2.2.5); lip-sync steps
++  (`[PTV-SYNCCHK] STEPPED`) only on corrupt glo-8 sources (AlrightTV = T-568, which production glo-2 on 2.2.5 shows worse,
++  RaceCentral = T-564); 9 SELFHEAL = a regulator refill draining the output cushion after source holes (T-567, same path in
++  2.2.5): 2 overnight, 7 after the owner raised `-regulate` on 8 bursty glo channels (2026-12-07 20:25-20:40 CET, on glo-8 and
++  production glo-1 / glo-4 alike) — every one in the same second or the same starved window as the 2.2.5 twin, with the
++  same repeated pictures (Otaku 3 = 3, Unique_TV 1 = 1, EPIC_MUSIC 2 vs 1, REDE_GOSPEL 2 vs 1); restarts = the 8 owner
++  config restarts, REDE_GOSPEL x2 `-fallback_rebind` (by design), Azorse_TV x4 source lost or came back reshaped -> exit 4
++  re-probe (production cor-1 restarted on the same events), AlrightTV x1 sync_check after the audio path never recovered
++  (T-568; glo-2 on 2.2.5 restarted the same minute).
++- **Gates:** 2.2.6-pre1 full gate 0 regressions vs the 2.2.5-pre1 baseline; T-562 key 2.2.5 FAIL 3/3 -> PASS; release smoke
++  (2.2.6 on upstream d27e50638c) 4/4 PASS + T-562 key PASS; the gate now carries the T-562 key (vt-t562/bursty, media-v56).
++
++## 2.2.6-pre1 — a regulated input follows only its PCR clock measure (T-562); the log says which -regulate a bursty channel needs (T-552 c)
++
++- **T-562 (glo-8 AFC-ANG-ONEPA-Unique_TV, 2026-12-06 11:00):** a realtime source (PCR +2 ppm vs the wall over an hour)
++  delivered in bursts — 15 stalls of 1.5-4.8 s a minute — had its PCR clock measure refused (the regulator's 2 s bins
++  cannot see through a 4.8 s stall: fit RMS too high), so clock follow fell back to the coarse estimate from video
++  ARRIVAL, which reads such bursts high: locked +16 063 ppm, output ~1.6 % fast for 4 min, the hold and frame queue
++  drained, a false `[PTV-SELFHEAL]` and ~13 repeated pictures. Production: 61 SELFHEALs during a clock lock on 7 glo
++  channels in 2.5 days, every build since 2.2.1. A regression: 0.9.15.3 had barred the video estimate on bursty channels
++  (keyed on "bank armed"); 2.2.0's regulator replaced the bank, and T-471 (2.2.1) kept the video estimate for a regulated
++  input without a PCR measure. Now a regulated input follows ONLY the regulator's PCR measure; no measure = no follow
++  (the servo's +-0.6 % and WUCR carry a sub-5000 ppm offset, as before). Unregulated inputs and mosaics unchanged. Key
++  `t562key.sh` (the captured source replayed on its recorded arrival times, `-regulate 8`): 2.2.5 FAIL 3/3 (lock
++  +19 492 ppm, SELFHEAL, 17-48 repeated pictures) -> PASS (no lock, 0 SELFHEAL, 0 repeats, lip sync 0 ms).
++- **T-552 (c), backport from 2.3.0-pre2 (owner decision 2026-12-06):** once a minute, when the last 10 minutes hold at
++  least 3 input stalls of >= 1.5 s and the worst is longer than the hold, a WARNING `[PTV-BURSTY] inN bursty source: …
++  set -regulate Ns in the channel config (fixed delay +x s)`. Log only; the demuxer's old PTV_PREROLL_MS/PTV_VIDEOQ advice
++  for an unregulated input names `-regulate` too.
++
++## 2.2.5 — release: 2.2.5-pre2 unchanged, version only
++
++**Same code as 2.2.5-pre2** (adaptive-2.2 60f99a8a87); only `PTVENCODER_VERSION` changes. 2.2.5 = 2.2.4 + T-547 / T-542
++(2.2.5-pre1: a return after a loss is one program event; the fill follows the output clock) + T-553 (2.2.5-pre2: follower
++rungs keep the picture rung 0 shows). Released by the written criteria (owner 2026-11-20), not by sign-off:
++- **Soak of pre2** (2026-12-04 ~19:35 CET -> 2026-12-06 12:11 CET, ~40.5 h incl. two US nights) on the soak tier live-transcoder (8)
++  + tmtg-cow-transcoder-1 (64) + tmtg-cow-transcoder-2 (29) = 101 channels, plus perception-glo-transcoder-8 (23 glo mirrors,
++  from 2026-12-06 08:43 GMT): every channel on its first start, 0 cores, 0 restarts, 0 fatal, 0 unclean, 0 `[PTV-RUNG]`
++  (2.2.5-pre1: 10 in 30 h = T-553), 0 sync-check desync verdicts; 5502 sync-check verdicts in sync. 1.87 M lip-sync
++  readings, 202 beyond +-25 ms on 20 channels, all but the two runs below single 10 s readings at a source event (corrupt
++  pictures or sound, source audio label steps, stalls, losses).
++- **10 `[PTV-SYNCCHK] STEPPED`, all the corrector doing its job:** cow-1 Law&Crime 2026-12-05 18:41 local, a real source
++  audio step back (-149/-170 ms, "the audio REPEATS") after a 12 s video loss: stepped -170 ms 4.1 s after the event, in sync
++  3 s later (the cor-1 control on the same feed stayed -172 ms). glo-8 AlrightTV x9: the T-544 pattern (relabel -1.5 s, the
++  repair undone in legs) — each leg stepped within ~3-6 s (2.2.4 in production: off for 5 + 21 min).
++- **One long run:** cow-2 MV_2x2_TruBlue slot in1 (the same Law&Crime feed) read -170 ms for ~10 min after that step; the
++  cor-2 control (2.2.0) read -156..-163 for 13 min on the same event — no worse than before; a mosaic slot has no quick
++  correction yet (T-561, 2.3).
++- **One `[PTV-FRAMEQ]` episode:** the same mosaic, 2026-12-05 15:17:25 CST, 30 pictures over 1.0 s while slot in1's source
++  flapped (corrupt, no signal, a 6 s audio hole, a +1 s label step); the cor-2 control (2.2.0) logged the identical episode
++  in the same second.
++- **One `[PTV-SELFHEAL]`:** glo-8 Unique_TV 2026-12-06 11:00:44 — a bursty, regulated source running ~-1.4 % that clock
++  follow had locked at +1.6 % for 4 min drained the frame queue; one re-prime, ~13 repeated pictures, lip sync 0 throughout.
++  Production shows the same on every build: in 2.5 days 61 SELFHEALs during a clock lock on 7 glo channels running
++  pre-2.2, 2.2.0, 2.2.2 and 2.2.4, incl. glo-1 Unique_TV on 2.2.0 at +1.7 % (T-562).
++- **Gates:** 2.2.5-pre1 full gate 0 regressions vs 2.2.4; 2.2.5-pre2 ladder subset 23/23 PASS (owner's choice for a queue-size
++  change).
 +
 +## 2.2.5-pre2 — 2.2.5-pre1 + follower rungs keep the picture rung 0 shows (T-553)
 +
@@ -7025,7 +7097,7 @@ index 0000000000..8495c968c5
 +via the banner / `-version`.
 diff --git a/fftools/ptvencoder.c b/fftools/ptvencoder.c
 new file mode 100644
-index 0000000000..f136be84a0
+index 0000000000..415dc0e4e1
 --- /dev/null
 +++ b/fftools/ptvencoder.c
 @@ -0,0 +1,8023 @@
@@ -7078,7 +7150,7 @@ index 0000000000..f136be84a0
 +const char program_name[] = "ptvencoder";
 +const int  program_birth_year = 2026;
 +
-+#define PTVENCODER_VERSION "2.2.5-pre2"   /* bump per release; notes go in ptvencoder-changelog.md */
++#define PTVENCODER_VERSION "2.2.6"   /* bump per release; notes go in ptvencoder-changelog.md */
 +#define PTV_FRAME_QDEPTH 48    /* decode->output jitter buffer (frames); holds the pre-roll cushion */
 +int     g_diag;
 +/* A/V common-mode lock: the video frame-synchronizer's dup/drop makes the house
@@ -15054,10 +15126,10 @@ index 0000000000..f136be84a0
 +}
 diff --git a/fftools/ptvencoder.h b/fftools/ptvencoder.h
 new file mode 100644
-index 0000000000..ce658f92f5
+index 0000000000..182fb68e90
 --- /dev/null
 +++ b/fftools/ptvencoder.h
-@@ -0,0 +1,2393 @@
+@@ -0,0 +1,2395 @@
 +#ifndef FFTOOLS_PTVENCODER_H
 +#define FFTOOLS_PTVENCODER_H
 +
@@ -17158,7 +17230,9 @@ index 0000000000..ce658f92f5
 +#define PTV_REGULATE_DEFAULT_US 500000   /* 2.2 T-439: no -regulate = 0.5 s (the jitter of every non-bursty source measured) */
 +char *ptv_regulate_start(const char *url, int64_t delay_us, int k);
 +void  ptv_regulate_stop(void);
++int   ptv_regulate_on(int k);           /* 2.3 T-552: input k is read through a regulator */
 +int   ptv_regulate_unregulated(void);   /* 2.2 T-444: inputs passing unregulated now (no clock), for the status line */
++int   ptv_regulated(int k);               /* 2.2.6 T-562: input k runs through a regulator (its clock follow = PCR only) */
 +int   ptv_regulate_rate(int k, int64_t *ppm, int64_t *se);   /* 2.2.1 T-471: input k's source clock rate measured on its PCR (1 = a measure) */
 +/* 2.2: audio track rules on -map (ptvencoder_bind.c, spec §7): a:main | a:langs | a:lang=xxx | a:multich | a:pid=0x.. |
 + * a:index=N [,c=,b=,ac=,af=,lang=,label=,title=,default=1] */
@@ -22229,10 +22303,10 @@ index 0000000000..9274708292
 +}
 diff --git a/fftools/ptvencoder_clock.c b/fftools/ptvencoder_clock.c
 new file mode 100644
-index 0000000000..bfae00c9ca
+index 0000000000..26a6a3ba43
 --- /dev/null
 +++ b/fftools/ptvencoder_clock.c
-@@ -0,0 +1,2747 @@
+@@ -0,0 +1,2756 @@
 +#include <stdio.h>
 +#include <stdlib.h>
 +#include <string.h>
@@ -23303,14 +23377,23 @@ index 0000000000..bfae00c9ca
 +    /* 2.2.1 T-471 (owner 2026-11-15, faster lock): a regulated input's clock is measured on its PCR in front (the
 +     * regulator's earliest-arrival fit, de-jittered) — followed at once, no 2 min pinned first: T-090's false follows
 +     * were the coarse estimator reading delivery jitter, which the regulator's measure does not see. Unregulated inputs
-+     * (and an untrusted PCR) keep the coarse estimator and T-090's rule */
++     * keep the coarse estimator and T-090's rule.
++     * 2.2.6 T-562 (glo-8 Unique_TV 2026-12-06): a regulated input follows ONLY the regulator's PCR measure, never the
++     * video estimate. A realtime source delivered in bursts (stalls up to 4.8 s, longer than the measure's 2 s bins) has
++     * its PCR measure refused (fit RMS), and the video-arrival estimate read the bursts as +16 000..+19 500 ppm: followed
++     * after 2 min pinned -> output ~1.6 % fast -> the hold and frame queue drained -> a false [PTV-SELFHEAL] and repeated
++     * pictures. 0.9.15.3 had barred the estimator on bursty channels (bank armed); on a regulated input the bank no
++     * longer arms (2.2.0), so that guard had lapsed. No PCR measure on a regulated input = no follow (the servo's
++     * +-0.6 % and WUCR carry it, as for any sub-5000 ppm offset). Unregulated inputs and mosaics are unchanged */
 +    int64_t reg_ppm = 0, reg_se = 0;
-+    int     reg = est->reg_k >= 0 && ptv_regulate_rate(est->reg_k, &reg_ppm, &reg_se);
-+    if (g_clockfollow && hr->cf_following && !reg && !atomic_load_explicit(&est->cf_locked, memory_order_relaxed)) {
++    int     regd = est->reg_k >= 0 && ptv_regulated(est->reg_k);
++    int     reg  = regd && ptv_regulate_rate(est->reg_k, &reg_ppm, &reg_se);
++    int     vest = !regd && atomic_load_explicit(&est->cf_locked, memory_order_relaxed);
++    if (g_clockfollow && hr->cf_following && !reg && !vest) {
 +        hr->cf_following = 0;              /* the measure it followed is gone (PCR untrusted / estimator unlatched) */
 +        av_log(NULL, AV_LOG_WARNING, "[PTV-CLOCK] source clock measure lost — released\n");
 +    }
-+    if (g_clockfollow && (reg || atomic_load_explicit(&est->cf_locked, memory_order_relaxed))) {
++    if (g_clockfollow && (reg || vest)) {
 +        int64_t cf_ppm = reg ? reg_ppm : ((atomic_load_explicit(&est->cf_rate_q20, memory_order_relaxed)
 +                           - (1 << 20)) * 1000000) >> 20;
 +        /* v0.9.15.3: a BURSTY-classified channel (auto-bank armed) violates the coarse
@@ -24982,10 +25065,10 @@ index 0000000000..bfae00c9ca
 +
 diff --git a/fftools/ptvencoder_demux.c b/fftools/ptvencoder_demux.c
 new file mode 100644
-index 0000000000..fae10dcc24
+index 0000000000..2e6dec3b48
 --- /dev/null
 +++ b/fftools/ptvencoder_demux.c
-@@ -0,0 +1,3426 @@
+@@ -0,0 +1,3424 @@
 +#include <unistd.h>   /* _exit() — 2.0.0-pre5 reshaped-source exit, the pre26 wedge-free fatal path */
 +#include <stdio.h>
 +#include <stdlib.h>
@@ -28044,20 +28127,18 @@ index 0000000000..fae10dcc24
 +                                av_log(NULL, AV_LOG_INFO, "[PTV-BURSTY] stalls in a cadence — a pattern: the bank stays and "
 +                                       "fills, retires after %llds of quiet\n", (long long)(g_cp.bank_decay_us / 1000000));
 +                            ptv_autobank_escalate(d, d->by_max_gap, bw);
-+                        } else if (d->single && (int64_t)g_preroll_ms < (d->by_max_gap * 12 / 10) / 1000) {
-+                            /* the deep-prime advice is a single input's (a mosaic slot: -regulate, T-438) */
++                        } else if (d->single && !ptv_regulate_on(d->est ? d->est->reg_k : -1) &&
++                                   (int64_t)g_preroll_ms < (d->by_max_gap * 12 / 10) / 1000) {
++                            /* 2.3 T-552: the advice names the one opt-in, -regulate (was the v0.9 deep prime
++                             * PTV_PREROLL_MS/PTV_VIDEOQ); a regulated input is advised by its regulator */
 +                            int64_t need_ms = (d->by_max_gap * 3 / 2) / 1000;   /* 1.5x worst gap */
-+                            need_ms = ((need_ms + 999) / 1000) * 1000;
-+                            if (need_ms > 30000) need_ms = 30000;
-+                            int vq = (int)(need_ms / 1000 * g_cp.vid_pps) + 64; /* v0.9.18.4 M6: video pkt/s from out_fps */
++                            need_ms = FFMIN(((need_ms + 999) / 1000) * 1000, 12000);
 +                            av_log(NULL, AV_LOG_WARNING,
 +                                   "[PTV-BURSTY] video arrives in bursts: %d stalls >=1.5s in the last 60s "
-+                                   "(worst %.1fs). The frame cushion cannot ride gaps this size — this looks "
-+                                   "like HLS-segment delivery over SRT. Add to the channel environment and "
-+                                   "restart: PTV_PREROLL_MS=\"%lld\",PTV_VIDEOQ=\"%d\" "
-+                                   "(deep packet prime; adds ~%llds latency). See -log-legend.\n",
++                                   "(worst %.1fs) and the input is not regulated — set -regulate %llds in the "
++                                   "channel config (fixed delay %llds)\n",
 +                                   d->by_gap_cnt, d->by_max_gap / 1e6,
-+                                   (long long)need_ms, vq, (long long)(need_ms / 1000));
++                                   (long long)(need_ms / 1000), (long long)(need_ms / 1000));
 +                        }
 +                    }
 +                    /* v0.9.14 decay: a long quiet spell retires the bank (latency then bleeds via
@@ -30378,10 +30459,10 @@ index 0000000000..4a0614cfdc
 +#endif /* FFTOOLS_PTVENCODER_LANG_H */
 diff --git a/fftools/ptvencoder_legend.c b/fftools/ptvencoder_legend.c
 new file mode 100644
-index 0000000000..d57b48d616
+index 0000000000..4221e23161
 --- /dev/null
 +++ b/fftools/ptvencoder_legend.c
-@@ -0,0 +1,870 @@
+@@ -0,0 +1,877 @@
 +#include <stdio.h>
 +#include <stdlib.h>
 +#include <string.h>
@@ -30526,10 +30607,10 @@ index 0000000000..d57b48d616
 +        "\n"
 +        "  environment variables (the production posture is DEFAULT-ON — a plain invocation is correct):\n"
 +        "   tuning:\n"
-+        "    PTV_PREROLL_MS=N    startup cushion / adaptive base tier (default ~1000). Set DEEP (e.g.\n"
-+        "                        12000) for HLS-burst-over-SRT sources — the [PTV-BURSTY] log warning\n"
-+        "                        computes the right value per channel. >1600 also deep-primes video_q\n"
-+        "                        packets + auto-sizes the audio delivery gate. Adds ~N ms latency.\n"
++        "    PTV_PREROLL_MS=N    startup cushion / adaptive base tier (default ~1000). A bursty source\n"
++        "                        wants -regulate instead — the [PTV-BURSTY] advice names the value.\n"
++        "                        >1600 also deep-primes video_q packets + auto-sizes the audio\n"
++        "                        delivery gate. Adds ~N ms latency.\n"
 +        "    PTV_VIDEOQ=N        demux->decode packet-queue depth (default 512; raise with deep preroll)\n"
 +        "    PTV_FRAMEQ=N        decode->output frame-buffer capacity (default 160, slots only)\n"
 +        "    PTV_CUSHION_MS=N    adaptive cushion RAISED tier (default 4000, grows on repeated starvation)\n"
@@ -30647,8 +30728,10 @@ index 0000000000..d57b48d616
 +        "             while locked or beyond 500 ppm. 2.2.1: a regulated input = measured on its PCR by the\n"
 +        "             regulator (earliest arrival per 2 s, 16-60 s fit) — shown on every line while that\n"
 +        "             measure is valid — and followed at once when it clears 5000 ppm by 2 standard errors\n"
-+        "             of its fit (a measure older than 30 s counts as none); otherwise the coarse video\n"
-+        "             estimate (`?` = not locked, ~60 s; followed after the servo was pinned 2 min).\n"
++        "             of its fit (a measure older than 30 s counts as none) — 2.2.6: a regulated input\n"
++        "             follows ONLY that measure, never the video estimate (no PCR measure = no follow);\n"
++        "             an unregulated input: the coarse video estimate (`?` = not locked, ~60 s; followed\n"
++        "             after the servo was pinned 2 min).\n"
 +        "             [PTV-CLOCK] logs follow/release; never followed while BURSTY/bank is armed\n"
 +        "  decim      (v0.9.15.2, shown when >0) SURPLUS frames decimated: source delivers more real\n"
 +        "             frames than its declared rate (e.g. ~25.4 fps declaring 25) — each skip is a\n"
@@ -30912,6 +30995,10 @@ index 0000000000..d57b48d616
 +        "                 held (D d s)', measured where the source arrives (its demuxer sees a paced\n"
 +        "                 stream); A near 0 = the delay barely covers the gaps. A mosaic slot\n"
 +        "                 reports it as 'inK ... — mosaic slot' (no bank; -regulate absorbs bursts)\n"
++        "                 'inK bursty source: N stalls ... set -regulate Ss in the channel config'\n"
++        "                 (WARNING, every minute) = >= 3 stalls in the last 10 min longer than the\n"
++        "                 hold: the channel wants that -regulate (1.5 x the worst stall, at most\n"
++        "                 12 s; a fixed delay, the opt-in burst buffer); silent once D covers them\n"
 +        "  [PTV-REG]      (2.2) the input regulator: every udp:// input is read at its PCR time + D\n"
 +        "                 (-regulate D; default 0.5 s since 2.2.0-pre10, 0 = off). Start line per\n"
 +        "                 input; 'hole X s' = the source stopped as long as its PCR jumped (kept on\n"
@@ -30934,7 +31021,8 @@ index 0000000000..d57b48d616
 +        "                 unreachable under churn; tier back to base, gate caps restored\n"
 +        "                 (PTV_NO_CUSHREL disables; an input outage never triggers this)\n"
 +        "  [PTV-CLOCK]    clock-follow arm/release (source clock offset FOLLOWED — '(measured on its PCR)' for a\n"
-+        "                 regulated input, '(estimated from its video)' otherwise — back in range / measure lost) +\n"
++        "                 regulated input, '(estimated from its video)' for an unregulated one — back in range /\n"
++        "                 measure lost) +\n"
 +        "                 estimator frozen on BURSTY (PTV_DIAG adds re-acquire + lock progress; [PTV-REGDIAG]\n"
 +        "                 carries the regulator's clock measure)\n"
 +        "  [PTV-DEGRADED] (1.0.1-pre10, opt-in PTV_DEGRADED=1, SINGLE-INPUT ONLY — hard-disabled\n"
@@ -32563,10 +32651,10 @@ index 0000000000..81c2d59090
 +
 diff --git a/fftools/ptvencoder_regulate.c b/fftools/ptvencoder_regulate.c
 new file mode 100644
-index 0000000000..55b42501e9
+index 0000000000..11e9b4bb4a
 --- /dev/null
 +++ b/fftools/ptvencoder_regulate.c
-@@ -0,0 +1,734 @@
+@@ -0,0 +1,777 @@
 +/*
 + * ptvencoder — the input regulator (2.2 T-423)
 + *
@@ -32658,6 +32746,8 @@ index 0000000000..55b42501e9
 +#define REG_FE_NB    30                             /* T-471: bins in the fit (60 s) */
 +#define REG_FE_MIN   8                              /* T-471: bins before the measure is used (16 s) */
 +#define REG_FE_RMS   40000                          /* T-471: the fit's largest residual RMS (us) to be a measure */
++#define REG_ADV_WIN  10                             /* 2.3 T-552: the -regulate advice reads the last 10 one-minute windows */
++#define REG_ADV_CAP  12000000                       /* T-552: the largest D it advises (us) = the bank ceiling's default */
 +
 +typedef struct RegItem {
 +    int64_t due;
@@ -32686,6 +32776,8 @@ index 0000000000..55b42501e9
 +    /* 2.2 T-436: [PTV-BURSTY] at the socket (reader thread only) — the demuxer reads the paced loopback and sees none */
 +    int64_t         by_last, by_win, by_max, held_min, held_max;
 +    int             by_cnt;
++    int64_t         adv_max[REG_ADV_WIN];           /* T-552: each window's worst stall, a ring */
++    int             adv_cnt[REG_ADV_WIN], adv_i, adv_n;
 +    /* 2.2 T-439: the drift servo + the late-packet report (reader thread only) */
 +    int64_t         sv_win, sv_max, sv_rho, sv_frac;
 +    int64_t         lt_win, lt_worst;
@@ -32714,6 +32806,34 @@ index 0000000000..55b42501e9
 +{
 +    (void)opaque;
 +    return atomic_load_explicit(&reg_stop, memory_order_relaxed);
++}
++
++/* 2.3 T-552 (owner 2026-12-04): the burst buffer is per channel opt-in, like a pre-buffer — the log says when a channel
++ * needs it, every minute while it does. A pattern = >= 3 stalls of >= 1.5 s in the last 10 minutes (one source dropout is
++ * no pattern); advised D = 1.5 x the worst of them, to the nearest second, capped; said while D < 1.2 x the worst (the gap between
++ * the two keeps the line from coming back once the advice is taken). An input whose PCR is no clock is not paced by any
++ * D — its own line says so. Called at each window close. */
++static void reg_advise(Regulator *r)
++{
++    int64_t w = 0, need;
++    int i, n = 0;
++    r->adv_cnt[r->adv_i] = r->by_cnt;
++    r->adv_max[r->adv_i] = r->by_max;
++    r->adv_i = (r->adv_i + 1) % REG_ADV_WIN;
++    r->adv_n = FFMIN(r->adv_n + 1, REG_ADV_WIN);
++    for (i = 0; i < REG_ADV_WIN; i++) {
++        n += r->adv_cnt[i];
++        w  = FFMAX(w, r->adv_max[i]);
++    }
++    if (r->untrusted || n < 3 || r->delay * 5 >= w * 6)
++        return;
++    need = FFMIN((w * 3 / 2 + 500000) / 1000000 * 1000000, REG_ADV_CAP);   /* nearest second: 1.5 x is the margin */
++    if (need <= r->delay)                           /* the cap reached: D already holds the most it advises */
++        return;
++    av_log(NULL, AV_LOG_WARNING, "[PTV-BURSTY] in%d bursty source: %d stalls >=1.5s in the last %d min (worst %.1fs), "
++           "longer than the hold (D %.1f s) — set -regulate %llds in the channel config (fixed delay +%.1f s)%s\n",
++           r->k, n, r->adv_n, w / 1e6, r->delay / 1e6, (long long)(need / 1000000), (need - r->delay) / 1e6,
++           need == REG_ADV_CAP && w * 3 / 2 > REG_ADV_CAP ? "; the worst stall is longer than this can hide" : "");
 +}
 +
 +/* 2.2 T-436: the arrival-stall report of an unregulated input ([PTV-BURSTY], ptvencoder_demux.c), measured where the
@@ -32746,6 +32866,7 @@ index 0000000000..55b42501e9
 +                   "regulated: %.1f to %.1f s held (D %.1f s)%s\n", r->k, r->by_cnt, r->by_cnt == 1 ? "" : "s",
 +                   r->by_max / 1e6, FFMAX(r->held_min, 0) / 1e6, FFMAX(r->held_max, 0) / 1e6, r->delay / 1e6,
 +                   r->held_min < 0 ? ", the hold ran dry in the stall" : "");   /* T-486: was "-9.5-0.5 s held" */
++        reg_advise(r);                              /* T-552: every window, quiet ones too (the ring ages) */
 +        r->by_win = now;
 +        r->by_cnt = 0;
 +        r->by_max = 0;
@@ -32845,6 +32966,11 @@ index 0000000000..55b42501e9
 +        r->sv_rho = getenv("PTV_TEST_REG_NOSERVO") ? 0 :
 +                    av_clip64(r->sv_p - (r->fe_ok ? r->fe_ppm : 0), -REG_SV_MAX, REG_SV_MAX);
 +    }
++}
++
++int ptv_regulated(int k)
++{
++    return k >= 0 && k < PTV_MAX_INPUT && regs[k];   /* set before transcode() starts, freed after it returns */
 +}
 +
 +int ptv_regulate_rate(int k, int64_t *ppm, int64_t *se)
@@ -33274,6 +33400,11 @@ index 0000000000..55b42501e9
 +    av_free(r->ring);
 +    av_free(r);
 +    return NULL;
++}
++
++int ptv_regulate_on(int k)
++{
++    return k >= 0 && k < PTV_MAX_INPUT && regs[k];
 +}
 +
 +int ptv_regulate_unregulated(void)
