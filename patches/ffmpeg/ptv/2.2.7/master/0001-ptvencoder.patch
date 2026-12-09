@@ -105,16 +105,72 @@ index 3ffcedf1b8..26f4687d63 100644
      fftools/textformat/tf_compact.o   \
 diff --git a/fftools/ptvencoder-changelog.md b/fftools/ptvencoder-changelog.md
 new file mode 100644
-index 0000000000..0b240e9989
+index 0000000000..41d2d29068
 --- /dev/null
 +++ b/fftools/ptvencoder-changelog.md
-@@ -0,0 +1,6960 @@
+@@ -0,0 +1,7016 @@
 +# ptvencoder version history
 +
 +Per-release notes, extracted verbatim from the `ptvencoder.c` header on 2026-07-03
 +(the in-code block had grown to ~190 comment lines). **Add new release notes HERE,**
 +keep only the current `PTVENCODER_VERSION` define in the source. This file is part of
 +the v2 `0001` patch (additive, travels with the source to the build box).
++
++## 2.2.7 — release: 2.2.7-pre1 + the dead-source log text (T-570); last planned 2.2 release
++
++**2.2.7 = 2.2.7-pre1 (T-567) + T-570.** Last planned release of the 2.2 line (owner 2026-12-08): from here on 2.2 takes
++only crash and production-regression fixes; open 2.2 findings move to 2.3. Released by the written criteria (owner
++2026-11-20); no new full gate for the T-570 delta (two log lines; owner 2026-12-08).
++- **T-570 (glo-8 + glo-4 SportsTV_Plus, 2026-12-08):** while a single input is LOST, the first line and every reopen
++  failure named the cause "Immediate exit requested", which reads like a shutdown. It is the `-lost_after` cut (no video and
++  no sound within the timeout). Now: `[PTV-SRC] in0 LOST: no video or sound (...)` and `reopen attempt #N failed (no video
++  within 30 s)`. Logging only; nothing in the wrapper or sync_check matched the old text.
++- **Soak of 2.2.7-pre1:** ~26 h on the whole sandbox (124 channels: live + cow-1/2 + glo-8, 2026-12-08 15:15 →
++  12-09 17:40 CET): 0 crashes, 0 `[PTV-SELFHEAL]`, 0 `[PTV-RUNG]`, 0 clock follows on the video estimate, 0 sync-check
++  restarts; the 12 `[PTV-FRAMEQ]` also on the production twins; every restart = the designed re-probe of a reshaped
++  source (exit 4). Every flagged lip-sync reading or repeat explained by its source, checked against the same-source
++  production twin and the same channel's earlier days on 2.2.5 / 2.2.6 (two upstream outages hit every source at once).
++- **Not caused by 2.2.6 / 2.2.7, moved to 2.3:** T-572 (Clube_Brasil: clock follow on an impossible source clock after a
++  PCR jump on a bursty source, and a ~1.4 s picture-buffer loss; the 2.2.5 twin did both at the same seconds).
++
++## 2.2.7-pre1 — a regulator refill no longer drains the output buffer (T-567)
++
++- **T-567 (glo-1 / glo-4 / glo-8 Otaku, Unique_TV, EPIC_MUSIC, REDE_GOSPEL with `-regulate` 8-11, 2026-12-07):** after a
++  source hole (the source stops and resumes where it stopped, in real time) the regulator rebuilt its hold at the servo's
++  2 % limit, but the output occupancy servo (WUCR) slows at most 1.5 %. The 0.5 % gap came out of the 1 s frame queue: it
++  ran dry ~75 s into a refill of a few seconds, then a repeated picture every ~7 s for the rest of the refill (5-15 min)
++  and a false `[PTV-SELFHEAL] frame_q starved 30s with input flowing` re-prime (+20-50 repeats), every ~5 min while it
++  lasted. Same on 2.2.5 and 2.2.6; a channel on the 0.5 s default never drains enough to show it. Now the refill is
++  capped at 1 % (`REG_SV_REFILL`); draining (a source that delivered early) stays at 2 %. A hole of N s refills in
++  ~N x 100 s (was ~N x 50 s). Key `sync_late_6` (`-regulate 10`, a 6 s pause resumed late): 2.2.6 FAIL (1 SELFHEAL,
++  30 repeats, frame queue down to 1 picture) -> PASS 2/2 (0 SELFHEAL, 0 repeats, frame queue >= 11 pictures, lip sync
++  clean). 2.2.6-pre1's regulated keys 11/11 and the T-562 key PASS unchanged.
++
++## 2.2.6 — release: 2.2.6-pre1 unchanged, version only
++
++**Same code as 2.2.6-pre1** (adaptive-2.2 273dacc223); only `PTVENCODER_VERSION` changes. 2.2.6 = 2.2.5 + T-562 (a regulated
++input follows only its PCR clock measure, never the video estimate) + T-552 c (the log names the `-regulate` a bursty channel
++needs). Released by the written criteria (owner 2026-11-20), not by sign-off:
++- **Soak of pre1** (2026-12-06 ~21:45 CET -> 2026-12-07 21:52 CET, ~24 h incl. a US night) on the soak tier live-transcoder (8) +
++  tmtg-cow-transcoder-1 (64) + tmtg-cow-transcoder-2 (29) + perception-glo-transcoder-8 (23 glo mirrors) = 124 channels:
++  139 starts, 0 crashes, 0 RUNG, 9 SELFHEAL, 14 FRAMEQ, 69 STEPPED (all glo-8 corrupt sources), lip sync off by more than
++  25 ms in 1141 of 1 049 406 readings (0.11 %).
++- **The fix holds:** every clock lock (783) was measured on the source's PCR; none came from the video estimate. glo-8
++  Unique_TV (the T-562 case): no clock lock in 24 h. Its production twin on 2.2.5 (glo-1, same source, same `-regulate 11`)
++  locked +19 080 ppm on the video estimate 35 s after a restart on 2026-12-07 20:35 CET, then a false SELFHEAL and 51 repeated
++  pictures, and -9 420 ppm again at 21:45 — the bug this release fixes.
++- **Every event matches the same-source production control on 2.2.5 or is a known open item:** frame-queue drops
++  (`[PTV-FRAMEQ]`) = timestamp holes on the wire, each logged in the same second by glo-2 / glo-3 (2.2.5); lip-sync steps
++  (`[PTV-SYNCCHK] STEPPED`) only on corrupt glo-8 sources (AlrightTV = T-568, which production glo-2 on 2.2.5 shows worse,
++  RaceCentral = T-564); 9 SELFHEAL = a regulator refill draining the output cushion after source holes (T-567, same path in
++  2.2.5): 2 overnight, 7 after the owner raised `-regulate` on 8 bursty glo channels (2026-12-07 20:25-20:40 CET, on glo-8 and
++  production glo-1 / glo-4 alike) — every one in the same second or the same starved window as the 2.2.5 twin, with the
++  same repeated pictures (Otaku 3 = 3, Unique_TV 1 = 1, EPIC_MUSIC 2 vs 1, REDE_GOSPEL 2 vs 1); restarts = the 8 owner
++  config restarts, REDE_GOSPEL x2 `-fallback_rebind` (by design), Azorse_TV x4 source lost or came back reshaped -> exit 4
++  re-probe (production cor-1 restarted on the same events), AlrightTV x1 sync_check after the audio path never recovered
++  (T-568; glo-2 on 2.2.5 restarted the same minute).
++- **Gates:** 2.2.6-pre1 full gate 0 regressions vs the 2.2.5-pre1 baseline; T-562 key 2.2.5 FAIL 3/3 -> PASS; release smoke
++  (2.2.6 on upstream d27e50638c) 4/4 PASS + T-562 key PASS; the gate now carries the T-562 key (vt-t562/bursty, media-v56).
 +
 +## 2.2.6-pre1 — a regulated input follows only its PCR clock measure (T-562); the log says which -regulate a bursty channel needs (T-552 c)
 +
@@ -7071,7 +7127,7 @@ index 0000000000..0b240e9989
 +via the banner / `-version`.
 diff --git a/fftools/ptvencoder.c b/fftools/ptvencoder.c
 new file mode 100644
-index 0000000000..18720b5df0
+index 0000000000..bd6ca83a7e
 --- /dev/null
 +++ b/fftools/ptvencoder.c
 @@ -0,0 +1,8023 @@
@@ -7124,7 +7180,7 @@ index 0000000000..18720b5df0
 +const char program_name[] = "ptvencoder";
 +const int  program_birth_year = 2026;
 +
-+#define PTVENCODER_VERSION "2.2.6-pre1"   /* bump per release; notes go in ptvencoder-changelog.md */
++#define PTVENCODER_VERSION "2.2.7"   /* bump per release; notes go in ptvencoder-changelog.md */
 +#define PTV_FRAME_QDEPTH 48    /* decode->output jitter buffer (frames); holds the pre-roll cushion */
 +int     g_diag;
 +/* A/V common-mode lock: the video frame-synchronizer's dup/drop makes the house
@@ -25039,10 +25095,10 @@ index 0000000000..26a6a3ba43
 +
 diff --git a/fftools/ptvencoder_demux.c b/fftools/ptvencoder_demux.c
 new file mode 100644
-index 0000000000..2e6dec3b48
+index 0000000000..bf2105f90c
 --- /dev/null
 +++ b/fftools/ptvencoder_demux.c
-@@ -0,0 +1,3424 @@
+@@ -0,0 +1,3433 @@
 +#include <unistd.h>   /* _exit() — 2.0.0-pre5 reshaped-source exit, the pre26 wedge-free fatal path */
 +#include <stdio.h>
 +#include <stdlib.h>
@@ -26970,7 +27026,9 @@ index 0000000000..2e6dec3b48
 +                    av_log(NULL, AV_LOG_WARNING, "[PTV-SRC] in0 LOST: %s (no video for %.1f s, %d flushed "
 +                           "PES tails dropped) — reopening\n",
 +                           d->vmove_force ? "the video moved to a new PID" :
-+                           rd_force ? "video gone while other packets flow" : av_err2str(rd_ret),
++                           rd_force ? "video gone while other packets flow" :
++                           rd_ret == AVERROR_EXIT ? "no video or sound" :   /* T-570: the -lost_after cut, not a shutdown */
++                           av_err2str(rd_ret),
 +                           vr ? (lost_t0 - vr) / 1e6 : 0.0, d->tail_flushed);
 +                    d->tail_flushed = 0;
 +                    atomic_store_explicit(&g_src_icb_armed, 0, memory_order_relaxed);
@@ -27017,11 +27075,18 @@ index 0000000000..2e6dec3b48
 +                    }
 +                    if (!rlog || av_gettime_relative() - rlog > 30000000) {
 +                        rlog = av_gettime_relative();
-+                        if (d->single)
++                        if (d->single) {
++                            /* 2.2.7 T-570: AVERROR_EXIT here is the -lost_after cut of ptv_src_interrupt (its only
++                             * non-zero return), not a shutdown: name it ("Immediate exit requested" read as an abort) */
++                            char why[AV_ERROR_MAX_STRING_SIZE + 32];
++                            if (rr == AVERROR_EXIT)
++                                snprintf(why, sizeof(why), "no video within %.0f s", g_lost_after_us / 1e6);
++                            else
++                                av_strlcpy(why, av_err2str(rr), sizeof(why));
 +                            av_log(NULL, AV_LOG_WARNING, "[PTV-SRC] in0 LOST %.0f s on %s — reopen attempt #%d "
 +                                   "failed (%s), next in %.0f s\n", (av_gettime_relative() - lost_t0) / 1e6,
-+                                   d->url, attempt, av_err2str(rr), backoff / 1e6);
-+                        else
++                                   d->url, attempt, why, backoff / 1e6);
++                        } else
 +                            av_log(NULL, AV_LOG_WARNING,                 /* T-486: EINVAL = it came back, other layout */
 +                                   "[PTV-REOPEN] input '%s' %s — retrying (backoff %.0fs)\n", d->url,
 +                                   rr == AVERROR(EINVAL) ? "came back with another stream layout, not taken" : "still down",
@@ -32625,10 +32690,10 @@ index 0000000000..81c2d59090
 +
 diff --git a/fftools/ptvencoder_regulate.c b/fftools/ptvencoder_regulate.c
 new file mode 100644
-index 0000000000..11e9b4bb4a
+index 0000000000..6c972f2581
 --- /dev/null
 +++ b/fftools/ptvencoder_regulate.c
-@@ -0,0 +1,777 @@
+@@ -0,0 +1,786 @@
 +/*
 + * ptvencoder — the input regulator (2.2 T-423)
 + *
@@ -32668,10 +32733,16 @@ index 0000000000..11e9b4bb4a
 + * - more than D + 10 s held (a source faster than real time for long): the oldest go, logged;
 + * - 2.2 T-439 (regulated by default, D 0.5 s): the schedule follows the source's delivery. Per 10 s, the packet that came
 + *   earliest against its PCR should wait exactly D; the schedule runs -(its wait - D) / 30 s faster or slower (at most
-+ *   2 %) — a de-jitter buffer, not a de-wander one. Measured on 30 min of 8 production sources (test-results/t439): their
++ *   2 % faster, 1 % slower: T-567) — a de-jitter buffer, not a de-wander one. Measured on 30 min of 8 production sources (test-results/t439): their
 + *   arrival against the PCR wanders up to 1 s over minutes (glo-3 origins; TOLLY after a PCR glitch delivered 3.7 s at
 + *   1.0067x real time); anchored once, the hold took all of it as delay (0.5 -> 4.9 s), and a source drifting the other
 + *   way would empty it for good. Packets later than D pass as they come (as unregulated), reported per minute;
++ * - 2.2.7 T-567: the refill (the schedule running slower, the hold growing back after a hole) is capped at 1 %. At 2 %
++ *   it outran the output's occupancy servo (at most 1.5 % slower, ptvencoder_clock.c): the 0.5 % gap came out of the
++ *   1 s frame queue, which ran dry ~75 s into a refill of a few seconds -> a repeated picture every ~7 s for the rest of
++ *   it plus a false [PTV-SELFHEAL] (glo Otaku / Unique_TV / EPIC_MUSIC / REDE_GOSPEL with -regulate 8-11, 2026-12-07;
++ *   key sync_late_6). 1 % keeps the gap inside that servo even with a source 0.5 % slow; a hole of N s now refills in
++ *   ~N x 100 s. Draining (a source that delivered early) stays at 2 %;
 + * - the FIFO grows as it fills (a 0.5 s hold of a 5 Mb/s source is ~250 datagrams), up to the D + 10 s cap;
 + * - 2.2 T-441: a PCR that is no clock is not paced by — the input passes as it arrives (as unregulated), said once:
 + *   - it runs ahead of the arrivals: the earliest packet waits more than D + max(1 s, D / 2), longer in three 2 s windows
@@ -32684,7 +32755,7 @@ index 0000000000..11e9b4bb4a
 + * - 2.2 T-444: the switch is reversible. The schedule keeps running on the PCR while the input passes; 10 min without
 + *   either sign (no 1 s PCR gap while the data flowed, no 2 s window whose earliest packet would wait more than
 + *   D + max(1 s, D / 2)) and the input is regulated again: its current packet leaves now and the servo builds the hold
-+ *   up to D (at most 2 %; ~1 min for D 0.5 s) — no step. Permanent, a glitch switched for good (cor-3 pre11: Western Bound
++ *   up to D (at most 1 %, T-567; ~1 min for D 0.5 s) — no step. Permanent, a glitch switched for good (cor-3 pre11: Western Bound
 + *   Port. on a PCR step, T-443; TruBLU on a third PCR gap inside 5 min of source damage, 7 such gaps in 3 h otherwise,
 + *   never three in 60 s) and over months every channel would end unregulated; Heartland's and Sportz's PCR never
 + *   look like a clock for 10 min, so they stay as they arrive. */
@@ -32714,6 +32785,9 @@ index 0000000000..11e9b4bb4a
 +#define REG_SV_WIN   10000000                       /* T-439: the servo's window (us) */
 +#define REG_SV_TAU   30                             /* T-439: its time constant (s) */
 +#define REG_SV_MAX   20000                          /* T-439: its largest rate change (ppm) */
++#define REG_SV_REFILL 10000                         /* T-567: its largest refill (ppm): below the 1.5 % the output's
++                                                     * occupancy servo can slow (clock.c), so a refill never empties
++                                                     * the 1 s frame queue behind it */
 +#define REG_CAP0     2048                           /* T-439: the FIFO's first size (datagrams) */
 +#define REG_RETRUST  600000000                      /* T-444: a clock again for this long (us) = regulated again */
 +#define REG_FE_BIN   2000000                        /* T-471: the rate measure's bin (us): its earliest packet */
@@ -33016,7 +33090,7 @@ index 0000000000..11e9b4bb4a
 +    }
 +    r->sv_max = FFMAX(r->sv_max, wait);
 +    if (now - r->sv_win >= REG_SV_WIN) {
-+        r->sv_p   = av_clip64(-(r->sv_max - r->delay) / REG_SV_TAU, -REG_SV_MAX, REG_SV_MAX);
++        r->sv_p   = av_clip64(-(r->sv_max - r->delay) / REG_SV_TAU, -REG_SV_MAX, REG_SV_REFILL);   /* T-567 */
 +        r->sv_rho = av_clip64(r->sv_p - (r->fe_ok ? r->fe_ppm : 0), -REG_SV_MAX, REG_SV_MAX);   /* T-471 */
 +        if (getenv("PTV_TEST_REG_NOSERVO"))         /* TEST-ONLY (T-439): the pre-T-439 fixed schedule, for A/B */
 +            r->sv_rho = 0;
