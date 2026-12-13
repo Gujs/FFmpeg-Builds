@@ -1,5 +1,5 @@
 diff --git a/libavcodec/aac/aacdec.c b/libavcodec/aac/aacdec.c
-index 66ab648016..f1f20b3f14 100644
+index 60eb6ee9fc..bae2ffc271 100644
 --- a/libavcodec/aac/aacdec.c
 +++ b/libavcodec/aac/aacdec.c
 @@ -60,6 +60,7 @@
@@ -10,7 +10,7 @@ index 66ab648016..f1f20b3f14 100644
  #include "libavutil/tx.h"
  #include "libavutil/version.h"
  #include "libavutil/refstruct.h"
-@@ -203,6 +204,14 @@ static int frame_configure_elements(AVCodecContext *avctx)
+@@ -205,6 +206,14 @@ static int frame_configure_elements(AVCodecContext *avctx)
      if ((ret = ff_get_buffer(avctx, ac->frame, 0)) < 0)
          return ret;
  
@@ -25,7 +25,7 @@ index 66ab648016..f1f20b3f14 100644
      /* map output channel pointers to AVFrame data */
      for (ch = 0; ch < avctx->ch_layout.nb_channels; ch++) {
          if (ac->output_element[ch])
-@@ -768,6 +777,84 @@ ChannelElement *ff_aac_get_che(AACDecContext *ac, int type, int elem_id)
+@@ -779,6 +788,84 @@ ChannelElement *ff_aac_get_che(AACDecContext *ac, int type, int elem_id)
      }
  }
  
@@ -110,15 +110,15 @@ index 66ab648016..f1f20b3f14 100644
  /**
   * Decode an array of 4 bit element IDs, optionally interleaved with a
   * stereo/mono switching bit.
-@@ -2336,6 +2423,7 @@ static int decode_frame_ga(AVCodecContext *avctx, AACDecContext *ac,
-     AVFrame *frame = ac->frame;
+@@ -2444,6 +2531,7 @@ static int decode_frame_ga(AVCodecContext *avctx, AACDecContext *ac,
+     int samples = 0, multiplier, audio_found = 0, pce_found = 0, sce_count = 0;
  
      int payload_alignment = get_bits_count(gb);
 +    ac->tol_n = 0;                             /* tolerant_ch_alloc: fresh pattern per frame */
      // parse
      while ((elem_type = get_bits(gb, 3)) != TYPE_END) {
          elem_id = get_bits(gb, 4);
-@@ -2357,9 +2445,13 @@ static int decode_frame_ga(AVCodecContext *avctx, AACDecContext *ac,
+@@ -2465,9 +2553,13 @@ static int decode_frame_ga(AVCodecContext *avctx, AACDecContext *ac,
              che_presence[elem_type][elem_id]++;
  
              if (!(che=ff_aac_get_che(ac, elem_type, elem_id))) {
@@ -135,7 +135,7 @@ index 66ab648016..f1f20b3f14 100644
              }
              samples = ac->oc[1].m4ac.frame_length_short ? 960 : 1024;
              che->present = 1;
-@@ -2463,6 +2555,19 @@ static int decode_frame_ga(AVCodecContext *avctx, AACDecContext *ac,
+@@ -2580,6 +2672,19 @@ static int decode_frame_ga(AVCodecContext *avctx, AACDecContext *ac,
  
      spectral_to_sample(ac, samples);
  
@@ -155,7 +155,7 @@ index 66ab648016..f1f20b3f14 100644
      if (ac->oc[1].status && audio_found) {
          avctx->sample_rate = ac->oc[1].m4ac.sample_rate << multiplier;
          avctx->frame_size = samples;
-@@ -2653,6 +2758,9 @@ static const AVOption options[] = {
+@@ -3113,6 +3218,9 @@ static const AVOption options[] = {
      { "target_level", "Target output loudness in dBFS for xHE-AAC normalization (0 = disabled)",
          OFF(target_level), AV_OPT_TYPE_INT, { .i64 = 0 }, -70, 0, AACDEC_FLAGS },
  
@@ -166,10 +166,10 @@ index 66ab648016..f1f20b3f14 100644
  };
  
 diff --git a/libavcodec/aac/aacdec.h b/libavcodec/aac/aacdec.h
-index 18412fb97a..c78454f99a 100644
+index e0b6145481..f5361a81e3 100644
 --- a/libavcodec/aac/aacdec.h
 +++ b/libavcodec/aac/aacdec.h
-@@ -583,6 +583,28 @@ struct AACDecContext {
+@@ -605,6 +605,28 @@ struct AACDecContext {
      int target_level;
      int warned_loudness_missing;
  
