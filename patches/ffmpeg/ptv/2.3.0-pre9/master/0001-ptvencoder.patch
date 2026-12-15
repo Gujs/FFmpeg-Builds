@@ -1,8 +1,8 @@
 diff --git a/.gitignore b/.gitignore
-index 9fc61027d2..56f840616d 100644
+index 6e7d5f2ce7..e745590df7 100644
 --- a/.gitignore
 +++ b/.gitignore
-@@ -39,6 +39,8 @@
+@@ -40,6 +40,8 @@
  /ffmpeg
  /ffplay
  /ffprobe
@@ -12,10 +12,10 @@ index 9fc61027d2..56f840616d 100644
  /checkasm_config_generated.h
  /checkasm_header_config_generated.h
 diff --git a/configure b/configure
-index 33cd63d7cd..ff7b3b49af 100755
+index 192a82f5b3..29340efe54 100755
 --- a/configure
 +++ b/configure
-@@ -2234,6 +2234,7 @@ PROGRAM_LIST="
+@@ -2232,6 +2232,7 @@ PROGRAM_LIST="
      ffplay
      ffprobe
      ffmpeg
@@ -23,7 +23,7 @@ index 33cd63d7cd..ff7b3b49af 100755
  "
  
  SUBSYSTEM_LIST="
-@@ -4396,6 +4397,8 @@ ffplay_select="crop_filter transpose_filter hflip_filter vflip_filter rotate_fil
+@@ -4372,6 +4373,8 @@ ffplay_select="crop_filter transpose_filter hflip_filter vflip_filter rotate_fil
  ffplay_suggest="shell32 libplacebo vulkan libass"
  ffprobe_deps="avcodec avformat"
  ffprobe_suggest="shell32"
@@ -105,16 +105,117 @@ index 3ffcedf1b8..26f4687d63 100644
      fftools/textformat/tf_compact.o   \
 diff --git a/fftools/ptvencoder-changelog.md b/fftools/ptvencoder-changelog.md
 new file mode 100644
-index 0000000000..431d477aee
+index 0000000000..f5c06b0ecf
 --- /dev/null
 +++ b/fftools/ptvencoder-changelog.md
-@@ -0,0 +1,7028 @@
+@@ -0,0 +1,7129 @@
 +# ptvencoder version history
 +
 +Per-release notes, extracted verbatim from the `ptvencoder.c` header on 2026-07-03
 +(the in-code block had grown to ~190 comment lines). **Add new release notes HERE,**
 +keep only the current `PTVENCODER_VERSION` define in the source. This file is part of
 +the v2 `0001` patch (additive, travels with the source to the build box).
++
++## 2.3.0-pre9 — 2.3.0-pre8 + review fixes for T-603 and T-608
++
++**Fixes only.**
++- **T-603: two audio tracks relabelled together are repaired together.** On a channel with two audio tracks, both
++  stepping back by the same few hundred ms on running pictures, the second track (fewer PES, its first frames arriving
++  after the first track's) could close the event before a picture arrived after it and went out as sent, |step| out of
++  lip sync against the first, repaired track. A track whose new run began with the first one's, or that has the same
++  step (within 150 ms) while the pictures still run, now shares its evidence. A track that restarts on its own later
++  (the pictures paused for more than 0.3 s first), or next to a first track that came back, still needs pictures of its
++  own. Key t603akey (two AAC tracks
++  −303 ms).
++- **An HE-AAC stream keeps its re-timing across one damaged packet** (follow-up of T-608 in pre8). A packet without
++  an ADTS header on an AAC stream read from its own PID reset the stream's learnt ADTS rate, so for the next 3 frames
++  the labels of HE-AAC frames inside a PES went back to lavf's (T-348). Now the rate is kept; on an audio taken over
++  onto a new PID the next ADTS frame still starts afresh, as in pre8.
++
++## 2.3.0-pre8 — 2.3.0-pre7 + T-608 and T-603 (sandbox soak + kit keys)
++
++**Fixes only.**
++- **T-608: a source that moves its audio to a new PID during an ad break keeps its lip sync.** On cow-1
++  Nothing_But_Sportz (Amagi break cycle: video + audio to PIDs 0x1e1/0x1e2 with clock jumps, and back) the audio taken
++  over onto the new, never-probed PID had only the first AAC frame of each PES labelled; the timeline read every PES as
++  an outlier, pictures after the jump went out on the old program offset and the delay re-locked about 120 s off (status
++  line lipsync -116 s for ~100 s, 47 episodes in a day). On an audio taken over from another PID, a frame inside a PES
++  without its own label now gets the previous label + its ADTS frame duration once two headers agree on the rate (what
++  lavf does on a probed stream); those derived labels teach the clock-wrap logic nothing.
++  New log line: `[PTV-DEMUX] input '…': stream #N now from pid 0x… (never probed) — labels of its frames inside a PES
++  derived from their ADTS headers`. Key t608key.sh.
++- **T-603: a source restart no longer shifts the sound by its small clock step for good.** When the audio came back
++  after an outage a few hundred ms "behind" its old end (its own new clock) and the pictures followed later on the same
++  new timeline, the step was repaired as a relabel and lip sync stayed +243 ms off (2.2.7 too). In an event the audio
++  opened on an input with video, a small step back on an audio (−0.15…−2 s) is now repaired only when the pictures ran on
++  past it on their old timeline (a run of pictures, not the stale tail of an outage); otherwise its labels go out as
++  sent. Audio-only inputs and events the video opened keep the old rule. Genuine relabels on running pictures,
++  also inside HLS-burst delivery and on two audio tracks at once, are still repaired. The event line names each stream's
++  remedy: `[s1 -0.280 s, repaired +0.301 s]` or `[s1 -0.221 s, the pictures did not run on past it]`, headline
++  `single-stream step back without the pictures running on past it, labels as sent`. Rare packet orders where a genuine
++  relabel goes out as sent are accepted (T-614). Keys t583skey, t603key (two audios), t603hkey (HLS bursts).
++- **Not in pre8:** T-597 (backlog, owner 2026-12-14).
++
++## 2.3.0-pre7 — 2.3.0-pre6 (never published) + the fixes its gate and the reviews found (T-599, T-600, T-583, T-598, T-596)
++
++pre6's candidate gate found 4 regressions; pre6 was not published. pre7 = pre6's content + these fixes. **Fixes only.**
++- **T-599: a mosaic slot's sound is no longer dark 5 s after a source excursion.** At the second step of an excursion the
++  video stepped onto an audio that had stepped first, alone (muted); the T-591 rule (pre6) took that audio's own run for a
++  hiccup and awaited it, and its packets went out on the step it had already taken (−14 767 s into aresample, gate
++  mv04-t451/sync_excursion). T-591 now acts only when another audio crossed; otherwise the existing step rules decide.
++- **T-600: a storm of short source holes no longer darkens the audio.** Pictures from just before a hole, delivered late
++  across it, passed the "every picture late" resync: the delay jumped up by the hole and back on the next picture, and the
++  audio frame that took the passing delay left its PID dark 4.2 s (gate sync_storm_2; with the bank off since pre6). The
++  resync now needs late content spanning at least half its window, and a picture shown ends a late run.
++- **T-583: the sound is continuous after a source restart that labels its audio far ahead of its pictures.** Owner
++  decision 2026-12-14: labels stay as sent (lip sync may stay off by the source's own offset there) and the sound must not
++  chop. The delivery gate's FIFO (1024 entries, 21.8 s of AAC) filled on a 35 s lead; the demux then shed audio and
++  aresample padded it: ~0.1 s of sound per 1.7 s. It now holds 60 s of lead (sized per audio track; `PTV_DELIVERY_MAXQ`
++  still overrides). Keys t583 / t583m / t583r (continuous sound) + t583b.
++- **T-598: bursty classification without the bank lasts as long as the bank would.** An isolated stall while a cadence's
++  classification is still live now refreshes it as a pattern (bank decay), not as a lone stall (10 min). Unregulated
++  inputs only. Key t598key.sh.
++- **Log:** at start one line points to the legend (`log legend: ptvencoder -log-legend …`) instead of printing the compact
++  legend; `-log-legend` is unchanged and named in `-h` (owner 2026-12-14). T-596: the `[PTV-SYNCCHK]` legend says the 5 s
++  agreement applies at 25-60 ms.
++- **Not in pre7 (held for pre8):** T-603 (a step back after the audio's own silence repaired as a relabel, +243 ms; 2.2.7
++  too) — to be decided from the sound (T-087 content check); T-597 (a cushion GROW judged 3 s late can cut D at an event
++  inside the grace; rare).
++- **Kit / configs:** the bursty fixtures run with the `-regulate 12` opt-in a bursty channel needs, plus one fixture of the
++  default on bursty input (rich2997long-t361u); sandbox bursty channels got `SV_REGULATE` (owner 2026-12-14).
++
++## 2.3.0-pre6 — 2.3.0-pre5 + fixes from the pre4/pre5 sandbox soak (T-589, T-591, T-590, T-593)
++
++**Fixes only** (no new feature).
++- **T-589: a source hole no longer adds delay for good.** On glo-8 SOFAST TOLLY_TV / ACE_TV every source hole (the source
++  stops 2-5 s and its clock resumes as far on) left the frame queue that much fuller, until the 160-picture cap turned the
++  next small burst into a catch-up cut (`[PTV-FRAMEQ]`, `D … catch-up cut`, ACE −19.4 s in 48 h on pre4). Two causes,
++  both against the frame synchronizer's one fixed delay:
++  - **The auto-bank is off by default** (owner decision 2026-12-04, T-552 b: the burst buffer is a per-channel opt-in,
++    `-regulate D`). It armed on the holes of a regulated input (9 s on TOLLY = 225 pictures against a 160-picture queue).
++    `PTV_AUTOBANK=1` brings it back; `PTV_NO_AUTOBANK` still wins. Without the bank an input is still classified bursty
++    for the clock estimator; an unregulated single input logs its stalls as `[PTV-BURSTY] … — no bank (the burst buffer
++    is opt-in: -regulate D)`, a regulated one keeps the regulator's `at the input` report.
++  - **A hole the regulator measured is no starvation for the adaptive cushion.** Two holes within an hour raised the
++    cushion 25 -> 100 pictures (`[PTV-CUSHION]`) and the servo ran the house 0.6 % slow to fill it: +3 s for 6 h. The
++    regulator now keeps the window each hole plays in (release timeline); a frame-queue starvation is judged 3 s after
++    it ends and is not counted when it lies in such a window. Genuine late delivery (a stall, then a burst, nothing lost)
++    still raises the cushion. Keys t589key.sh (TOLLY's own source: pre5 queue 23 -> 75, pre6 23 -> 27) +
++    `T589_EXPECT=grow` (late delivery: the cushion still grows).
++- **T-591: a second audio's hiccup at a clock step is not its crossing.** At a step back where the copied audio crossed
++  with the video and the transcoded one only had a short run of its own (0.128 s), that run counted as its crossing; its
++  old packets went out on the new offset (+12844 s into aresample, no sound until a restart; cow-2 Racer_TV). It is now
++  awaited on its new path like any audio that did not cross. Key t591key.sh.
++- **T-590: no lip-sync step inside a damaged source's wobble.** After a source resent its last 4 s (glo-8 RaceCentral_TV,
++  `PCR jump -4.0 s`) the step-back erase takes one jump off both streams whose labels had stepped a little differently
++  (3.962 / 3.989 s); the check read that difference (+27..32 ms), and it flipped sign seconds later: `STEPPED` +32 then
++  −35. A step under 60 ms now needs 5 s of agreeing readings (was 2 s), with 13 s (was 10 s) before `no steady reading`
++  while the reading is 25-60 ms. Key t590key.sh (RaceCentral's own source, its last 4 s resent every 90 s).
++- **T-593: a lip-sync watch with no decision gives up.** With a deep frame queue (an opt-in burst buffer) no picture shown
++  pairs with the sound and the watch stayed `undecided — no picture pairs with this sound` for minutes (glo-8 TOLLY_TV). A
++  watch with no decision 60 s after its event now gives up (`[PTV-SYNCCHK] … gave up N s after it — …`; a new event
++  starts a new watch and its own 60 s), is re-opened once when the sound pairs again on a clean source (`clean again
++  after a give-up`, at most a second give-up for the same event), and is then left to the corrector. Key t593key.sh.
 +
 +## 2.3.0-pre5 — 2.3.0-pre4 + one hole, one behaviour (T-579)
 +
@@ -7139,10 +7240,10 @@ index 0000000000..431d477aee
 +via the banner / `-version`.
 diff --git a/fftools/ptvencoder.c b/fftools/ptvencoder.c
 new file mode 100644
-index 0000000000..652feecbe8
+index 0000000000..c0282e9e98
 --- /dev/null
 +++ b/fftools/ptvencoder.c
-@@ -0,0 +1,7980 @@
+@@ -0,0 +1,7996 @@
 +/*
 + * ptvencoder — purpose-built live MPEG-TS re-encoder on a house-clock timing engine.
 + * Architecture & design: analysis/ptvencoder-functional-spec.md
@@ -7192,7 +7293,7 @@ index 0000000000..652feecbe8
 +const char program_name[] = "ptvencoder";
 +const int  program_birth_year = 2026;
 +
-+#define PTVENCODER_VERSION "2.3.0-pre5"   /* bump per release; notes go in ptvencoder-changelog.md */
++#define PTVENCODER_VERSION "2.3.0-pre9"   /* bump per release; notes go in ptvencoder-changelog.md */
 +#define PTV_FRAME_QDEPTH 48    /* decode->output jitter buffer (frames); holds the pre-roll cushion */
 +int     g_diag;
 +/* multiview coarse re-anchor: clear a slot's accumulated dup skew when it returns from a
@@ -7643,12 +7744,26 @@ index 0000000000..652feecbe8
 + * armed by ONE stall (g_bank_lone) does not top up and retires after 10 min unless a second comes within 30 min. PTV_NO_AUTOBANK reverts to advisor-only;
 + * an explicit PTV_PREROLL_MS deep prime keeps working and pre-fills at startup as before.
 + * Single-input live only (mosaic slots ride cadence-residence starvation-slip; mv bank later). */
-+static int     g_autobank = 1;
++/* 2.3.0-pre6 (T-589 = T-552 b, owner 2026-12-04: the burst buffer is per-channel OPT-IN): OFF by default. On 2.3.0-pre4/pre5
++ * glo-8 SOFAST TOLLY_TV / ACE_TV every 2-5 s source hole counted as a stall, the bank grew to 9 s on a regulated input
++ * (D 0.5 s): 225 pictures against a 160-picture frame queue, the rest queued as packets in front of the decoder ([PTV-FQBP]
++ * after every hole), and a small burst then overflowed the full queue into a catch-up cut ([PTV-FRAMEQ], D -1.4 s on pre5,
++ * -19.4 s in 48 h on pre4) = a delay grown and cut back, against the fixed-delay frame sync. A channel that needs depth
++ * opts in with -regulate D (fixed); PTV_AUTOBANK=1 brings the old escalation back (A/B; PTV_NO_AUTOBANK still wins). With the bank off the input is still
++ * classified bursty where the bank would have armed (g_bursty_until): the clock estimator stays barred there. */
++static int     g_autobank = 0;
 +int64_t g_cushion_max_ms = 12000;      /* PTV_CUSHION_MAX_MS: bank ceiling (owner: >12s stalls are
 +                                               * upstream INCIDENTS to surface, not absorb; also = startup
 +                                               * darkness after every restart if baked into a preroll) */
 +int64_t g_bank_decay_us = 3600 * 1000000LL;   /* PTV_BANK_DECAY_S: quiet time before the bank drops (pre20: 6 h -> 1 h) */
 +_Atomic int     g_bank_pkts;           /* >0 = deep-bank semantics armed (master rung blocking push) */
++_Atomic int64_t g_bursty_until;        /* 2.3.0-pre6 T-589: auto-bank off = the input still CLASSIFIED bursty until
++                                         * this wall time (us): the clock estimator's guards key on it, not on a bank */
++int ptv_src_bursty(void)
++{
++    return atomic_load_explicit(&g_bank_us, memory_order_relaxed) > 0 ||
++           av_gettime_relative() < atomic_load_explicit(&g_bursty_until, memory_order_relaxed);
++}
 +_Atomic int64_t g_bank_us;             /* current bank TARGET (us) — stats/log readout */
 +_Atomic int     g_bank_lone;           /* 2.0.0-pre20: armed by ONE stall — no top-up, retires after 10 min quiet */
 +_Atomic int     g_vq_elems;            /* video_q depth (pkts), demux-updated — the bank ACTUAL readout */
@@ -14832,6 +14947,7 @@ index 0000000000..652feecbe8
 +    if (getenv("PTV_NO_AUDIO_FOLLOW")) g_audio_follow = 0;  /* A/B: multiview audio uses old floored/capped async skew */
 +    if (getenv("PTV_NO_H0_AT_DISPLAY")) g_h0_at_display = 0; /* A/B: multiview anchors h0 at first DECODE, not first DISPLAY */
 +    /* PTV_PREROLL_MS / PTV_VIDEOQ / PTV_CUSHION_MAX_MS / PTV_BANK_DECAY_S parses moved to resolve_cushions() (0.9.18 M1) */
++    if (getenv("PTV_AUTOBANK") && atoi(getenv("PTV_AUTOBANK")) > 0) g_autobank = 1;   /* 2.3.0-pre6 T-589: opt-in */
 +    if (getenv("PTV_NO_AUTOBANK")) g_autobank = 0;
 +    if (getenv("PTV_NO_MV_CCVMAP")) g_mv_ccvmap = 0;   /* 2.0.2 T-396 */
 +    if (getenv("PTV_NO_VMAP")) g_vmap = 0;            /* 2.0.0 T-100: copies + captions on the read-time skew again */
@@ -14961,7 +15077,7 @@ index 0000000000..652feecbe8
 +        show_help_default(NULL, NULL); return 0;
 +    }
 +    if (argc >= 2 && !strcmp(argv[1], "-log-legend")) {   /* full description of every log field/line */
-+        ptv_print_log_legend(1); return 0;
++        ptv_print_log_legend(); return 0;
 +    }
 +    if (getenv("PTV_PARSE_DEBUG"))   /* validate the ffmpeg-style parser, then exit */
 +        return ptv_parse_and_print(argc, argv) < 0 ? 1 : 0;
@@ -15096,7 +15212,8 @@ index 0000000000..652feecbe8
 +    }
 +    if (!hide_banner) {
 +        ptv_show_banner();
-+        ptv_print_log_legend(0);   /* v0.9.2: compact field legend at the top of every channel log */
++        /* 2.3 (owner 2026-12-14): one pointer line, not the 453-line / 42 KB legend at every start */
++        av_log(NULL, AV_LOG_INFO, "log legend: ptvencoder -log-legend (every status field and log line explained)\n");
 +    }
 +    if (octx.groups[1].nb_groups < 1 || octx.groups[0].nb_groups < 1) {
 +        av_log(NULL, AV_LOG_ERROR,
@@ -15125,10 +15242,10 @@ index 0000000000..652feecbe8
 +}
 diff --git a/fftools/ptvencoder.h b/fftools/ptvencoder.h
 new file mode 100644
-index 0000000000..5fe423d91b
+index 0000000000..a2a04f989f
 --- /dev/null
 +++ b/fftools/ptvencoder.h
-@@ -0,0 +1,2304 @@
+@@ -0,0 +1,2323 @@
 +#ifndef FFTOOLS_PTVENCODER_H
 +#define FFTOOLS_PTVENCODER_H
 +
@@ -15586,6 +15703,8 @@ index 0000000000..5fe423d91b
 +    int64_t     log_wc;             /* PTV_DIAG: the last "undecided" line */
 +    int         rl_nov;             /* 2.2.1 T-480 step 5: an erase of this watch got NO relabel/repeat verdict */
 +    int         steps;              /* ... bounded corrections taken (the stats / end tally) */
++    int         reads;              /* 2.3.0-pre6 T-593: readings since the watch opened (the give-up line's 'last') */
++    int         rearm;              /* ... 0 = no give-up yet, 1 = gave up (re-open on clean pairing), 2 = re-opened */
 +} SyncChk;
 +
 +/* 0.9.18 M3 — CushionRt: the runtime COORDINATION home for cushion escalation (map §1.3).
@@ -16732,6 +16851,18 @@ index 0000000000..5fe423d91b
 +    int                   aac_rate[PTV_AAC_LBL]; /* the ADTS rate last logged */
 +    int                   aac_rate_cand[PTV_AAC_LBL], aac_rate_n[PTV_AAC_LBL], aac_rate_stable[PTV_AAC_LBL]; /* header rate, 3 in a row */
 +    int64_t               aac_fixed;             /* labels re-derived (differed from lavf's) */
++    /* 2.3 T-608: a taken-over audio PID (T-484) is a late-born stream lavf never probed: no rate in its own context, so
++     * lavf gives its frames duration 0 and labels only the first ADTS frame of each PES (cap-wbint: 3 of 4 frames
++     * unlabelled after the move). The demux labels them as lavf does for a probed stream: the previous label + the
++     * frame's duration, in the raw source domain, chained per bound stream from the physical stream it rides on */
++    int64_t               tko_next[PTV_AAC_LBL]; /* last label + its duration (stream tb, raw) */
++    int                   tko_phys[PTV_AAC_LBL]; /* the physical stream the chain follows */
++    uint8_t               tko_ok[PTV_AAC_LBL], tko_n[PTV_AAC_LBL];   /* chain set / labels filled since its last label */
++    int64_t               tko_fill;              /* labels filled */
++    int                   tko_syn, tko_syn_si;   /* the packet in hand got its label here: demux_unwrap offsets it but
++                                                  * learns nothing from it (wrap evidence, normal step, T-320 undo);
++                                                  * cleared for every packet at the remap, demux_unwrap's one call
++                                                  * site sees the same packet */
 +    int                   single;           /* 2.0.0-pre5: single-input run (strict reshape check, exit 4) */
 +    int                   tail_flushed;     /* 2.0.0-pre5: PES tails mpegts flushed at a read error, dropped */
 +    int64_t               src_last_vdts_raw; /* 2.0.0-pre3: last video DTS, raw 33-bit (stream tb) */
@@ -16834,6 +16965,7 @@ index 0000000000..5fe423d91b
 +    int64_t               by_bank_last_q;   /* v0.9.14: wall time of the last QUALIFYING stall (decay reference) */
 +    int64_t               by_big_wc;        /* 2.0.0-pre20: wall time of the last >=3 s stall (a lone one does not arm) */
 +    int64_t               by_big_gap;       /* its length (us) */
++    int64_t               by_pat_until;     /* 2.3.0-pre7 T-598: bank off — a PATTERN classification lives until (wall us) */
 +                                            /* (by_bank_advise_us moved to CushionRt.bank_advise_us — 0.9.18 M3) */
 +    int64_t               vcorrupt;       /* video packets flagged AV_PKT_FLAG_CORRUPT (discarded if g_discardcorrupt) */
 +    pthread_mutex_t       pass_lock;        /* 2.0.0-pre6: copy state shared with the master's AC-3 fill */
@@ -17057,6 +17189,8 @@ index 0000000000..5fe423d91b
 +extern int64_t g_bank_decay_us;
 +extern _Atomic int     g_bank_pkts;
 +extern _Atomic int64_t g_bank_us;
++extern _Atomic int64_t g_bursty_until;
++int ptv_src_bursty(void);   /* 2.3.0-pre6 T-589: bank armed, or classified bursty with the auto-bank off */
 +extern _Atomic int     g_bank_lone;
 +extern _Atomic int     g_vq_elems;
 +extern _Atomic int     g_fq_hw;
@@ -17369,6 +17503,8 @@ index 0000000000..5fe423d91b
 +int  dlv_video_deliver(DlvGate *g, AVPacket *pkt, int64_t dts_us);            /* §7.5b: video output thread only */
 +void dlv_video_drain(DlvGate *g);                                             /* §7.5b: video output thread only */
 +void cushion_escalate(CushionEvent ev, int64_t a0, int64_t a1);
++/* 2.3.0-pre6 T-589: did a hole the regulator measured play out (release timeline, wall us) within [s, e]? */
++int ptv_reg_hole_overlaps(int64_t s, int64_t e);
 +int  ptv_fq_startup_lossless(void);
 +void ptv_startup_on_air(int64_t vo_us, int64_t tick_us);
 +/* 2.0.0 [PTV-START] start-up timing (wall, av_gettime_relative): process start, source live (in0), set-up done
@@ -17411,7 +17547,7 @@ index 0000000000..5fe423d91b
 +/* ptvencoder_mv.c */
 +void *compositor_thread(void *arg);
 +/* ptvencoder_legend.c */
-+void ptv_print_log_legend(int full);
++void ptv_print_log_legend(void);
 +/* 1.0.1-pre16 shared stats-line builders (single-input master printer in ptvencoder_clock.c
 + * + the mv compositor printer in ptvencoder_mv.c). Byte-identical extraction of the pre9
 + * lipsync= / pre14 corr= builders; the only semantic change is the per-slot video term
@@ -17435,10 +17571,10 @@ index 0000000000..5fe423d91b
 +#endif /* FFTOOLS_PTVENCODER_H */
 diff --git a/fftools/ptvencoder_audio.c b/fftools/ptvencoder_audio.c
 new file mode 100644
-index 0000000000..a2ab97d57c
+index 0000000000..af42ff5566
 --- /dev/null
 +++ b/fftools/ptvencoder_audio.c
-@@ -0,0 +1,4304 @@
+@@ -0,0 +1,4340 @@
 +#include <stdio.h>
 +#include <stdlib.h>
 +#include <string.h>
@@ -18326,6 +18462,14 @@ index 0000000000..a2ab97d57c
 + * PTV_NO_SYNCCHK=1 off. */
 +#define PTV_SC_CLEAN_US   3000000   /* the source is clean after this long with no event, damage, hold or fill */
 +#define PTV_SC_AGREE_US   2000000   /* ... and a decision needs the readings to agree for this long */
++#define PTV_SC_SMALL_US     60000   /* 2.3.0-pre6 T-590: a step below this needs the readings to agree for */
++#define PTV_SC_AGREE_SMALL_US 5000000 /* this long: longer than a damaged source's own label wobble cycle (glo-8
++                                     * RaceCentral_TV: ASTEP +14/+57 ms, ATRIM -7/-22 ms, a corrupt packet every 4 s;
++                                     * the 2 s agreement fit inside one phase of it and STEPPED -25 then +26 ms 4 s
++                                     * apart, or a lone wrong -33 ms the averaged sensor then showed for 3 h). A real
++                                     * small placement error on a clean source is still stepped, ~3 s later */
++#define PTV_SC_GIVEUP_US 60000000   /* T-593: no decision this long after the last event = said once, watch closed;
++                                     * re-opened once when the sound pairs on a clean source again (no event needed) */
 +#define PTV_SC_TOL_US       10000   /* ... within +- this */
 +#define PTV_SC_MIN_N           20   /* ... over at least this many paired frames */
 +#define PTV_SC_BAND_US      25000   /* in sync within this (the golden rule's bound) */
@@ -18416,7 +18560,8 @@ index 0000000000..a2ab97d57c
 +    SyncChk *s = &a->sc;
 +    const char *ev, *bad;
 +    int64_t dmg, clean;
-+    int paired = s->paired;
++    int paired = s->paired, small;
++    char lastb[24];
 +
 +    s->paired = 0;
 +    if (!g_synchk || !g_rsync_sense || a->dbg_k < 0 || a->dbg_k >= PTV_MAX_AUDIO ||
@@ -18434,8 +18579,19 @@ index 0000000000..a2ab97d57c
 +        s->watch    = 1;
 +        s->dirty_wc = now;
 +        s->n        = 0;
++        s->reads    = 0;
++        s->rearm    = 0;
 +    }
 +    bad = synchk_unclean(a, now);
++    if (!s->watch && s->rearm == 1 && !bad && paired) {        /* T-593: a give-up is not the end of the check: the */
++        s->rearm    = 2;                                       /* first frame that pairs on a clean source re-opens */
++        s->watch    = 1;                                       /* the watch once (its event's id, the 60 s again) */
++        s->ev_why   = "clean again after a give-up";
++        s->ev_wc    = s->log_wc = now;
++        s->dirty_wc = now;
++        s->n        = 0;
++        s->reads    = 0;
++    }
 +    if (!s->watch)
 +        return;
 +    if (!bad && !paired)
@@ -18464,12 +18620,15 @@ index 0000000000..a2ab97d57c
 +        s->lo = FFMIN(s->lo, r);
 +        s->hi = FFMAX(s->hi, r);
 +        s->n++;
++        s->reads++;
 +        s->led  = led;
 +        s->own  = own;
 +        s->last = r;
 +    }
 +    clean = now - s->dirty_wc;
-+    if (!bad && s->n >= PTV_SC_MIN_N && clean >= PTV_SC_CLEAN_US && now - s->agree_wc >= PTV_SC_AGREE_US) {
++    small = s->n && llabs((s->lo + s->hi) / 2) > PTV_SC_BAND_US && llabs((s->lo + s->hi) / 2) < PTV_SC_SMALL_US;
++    if (!bad && s->n >= PTV_SC_MIN_N && clean >= PTV_SC_CLEAN_US &&
++        now - s->agree_wc >= (small ? PTV_SC_AGREE_SMALL_US : PTV_SC_AGREE_US)) {
 +        int64_t mid = (s->lo + s->hi) / 2;
 +        char slow[32] = "--";
 +        const char *act = NULL;                                /* step 5: what was done (NULL = observe only) */
@@ -18522,7 +18681,8 @@ index 0000000000..a2ab97d57c
 +               (now - s->ev_wc) / 1e6, s->own / 1000, slow,
 +               act && strcmp(act, "STEPPED") ? " — " : "", act && strcmp(act, "STEPPED") ? act : "");
 +        s->watch = 0;
-+    } else if (!bad && clean >= PTV_SC_BUDGET_US) {
++    } else if (!bad && clean >= PTV_SC_BUDGET_US +              /* T-590: a small reading's longer window fits in */
++               (small ? PTV_SC_AGREE_SMALL_US - PTV_SC_AGREE_US : 0)) {
 +        av_log(NULL, AV_LOG_INFO,
 +               "[PTV-SYNCCHK] a%d(in%d) after event %"PRId64" (%s, timeline #%"PRId64"): no steady reading in %.0f s of "
 +               "clean source (last %+"PRId64" ms, %d readings within %"PRId64" ms for %.1f s): not stepped  "
@@ -18530,6 +18690,18 @@ index 0000000000..a2ab97d57c
 +               a->dbg_k, a->dbg_in, s->ev_n, s->ev_why, s->tl_snap, clean / 1e6, s->last / 1000, s->n,
 +               (s->hi - s->lo) / 1000, (now - s->agree_wc) / 1e6);
 +        s->watch = 0;
++    } else if (now - s->ev_wc >= PTV_SC_GIVEUP_US) {             /* T-593: never open-ended (re-opened once, below) */
++        snprintf(lastb, sizeof(lastb), "%+"PRId64" ms", s->last / 1000);
++        av_log(NULL, AV_LOG_INFO,
++               "[PTV-SYNCCHK] a%d(in%d) after event %"PRId64" (%s, timeline #%"PRId64"): gave up %.0f s after it — %s "
++               "(clean %.1f s, %d readings%s%s); not stepped, %s  [+ = audio early]\n",
++               a->dbg_k, a->dbg_in, s->ev_n, s->ev_why, s->tl_snap, (now - s->ev_wc) / 1e6,
++               bad ? bad : clean < PTV_SC_CLEAN_US ? "the source was never clean for 3 s" : "the readings never agreed",
++               clean / 1e6, s->reads, s->reads ? ", last " : "", s->reads ? lastb : "",
++               s->rearm ? "the corrector keeps watch" : "checked again once the sound pairs on a clean source");
++        s->watch = 0;
++        if (!s->rearm)
++            s->rearm = 1;
 +    } else if (g_diag && now - s->log_wc >= 10000000) {        /* the default log gets the decision only */
 +        s->log_wc = now;
 +        av_log(NULL, AV_LOG_INFO,
@@ -22052,10 +22224,10 @@ index 0000000000..9274708292
 +}
 diff --git a/fftools/ptvencoder_clock.c b/fftools/ptvencoder_clock.c
 new file mode 100644
-index 0000000000..24140d3874
+index 0000000000..ed678be3bf
 --- /dev/null
 +++ b/fftools/ptvencoder_clock.c
-@@ -0,0 +1,2721 @@
+@@ -0,0 +1,2783 @@
 +#include <stdio.h>
 +#include <stdlib.h>
 +#include <string.h>
@@ -23135,11 +23307,12 @@ index 0000000000..24140d3874
 +         * estimator's smooth-delivery assumption — its clump windows alias into a bogus
 +         * offset (Unique TV latched cf=+28450ppm -> followed +2% fast -> drained the very
 +         * bank that absorbs the clumps). Never follow while the bank is armed. */
-+        if (atomic_load_explicit(&g_bank_us, memory_order_relaxed) > 0) {
++        if (ptv_src_bursty()) {   /* 2.3.0-pre6 T-589: bank armed, or bursty with the bank off (as before: no follow) */
 +            if (hr->cf_following) {
 +                hr->cf_following = 0;
 +                av_log(NULL, AV_LOG_WARNING,
-+                       "[PTV-CLOCK] BURSTY channel (bank armed) — follow released, estimator untrusted\n");
++                       "[PTV-CLOCK] BURSTY channel (%s) — follow released, estimator untrusted\n",
++                       atomic_load_explicit(&g_bank_us, memory_order_relaxed) > 0 ? "bank armed" : "stalls");
 +            }
 +        } else
 +        /* 2.0.1 T-090 (measured on the fleet 2026-10-08): delivery jitter of ±80–100 ms makes the coarse estimator
@@ -23510,6 +23683,9 @@ index 0000000000..24140d3874
 +        int base_sp   = n_prime > 2 ? n_prime : 4;                    /* safety floor = the resolved preroll */
 +        int raised_sp = (v->tick_dur_us > 0) ? (int)(g_cp.cushion_raised_us / v->tick_dur_us) : base_sp;
 +        int64_t ep_last_us = 0, ep_prev_us = 0;                       /* starvation-episode wall times (grow gate) */
++        int64_t pd_s[17] = { 0 }, pd_e[17] = { 0 };                   /* T-589: episodes awaiting their hole check
++                                                                       * ([16] = one evicted for judging now; episodes
++                                                                       * are >= 200 ms: 16 cover the 3 s grace) */
 +        int64_t rr_starve_since = 0, rr_last_rel = 0;                 /* 1.0.1-pre8 (b): ratchet-release detector state */
 +        int64_t sh_starve_since = 0, sh_last = 0;                     /* 1.0.1-pre8 (c): self-heal detector state */
 +        int64_t cr_starve_since = 0, cr_ok_since = 0, cr_last_rel = 0;/* 1.0.1-pre10 (e): cushion-release detector state */
@@ -23562,6 +23738,7 @@ index 0000000000..24140d3874
 +         * held picture repeats. The clock never changes D by itself except a slip (a picture late by <= PTV_SLIP_T
 +         * ticks: starvation, the source a hair slower) and the resync guard (the map left every picture unshowable). */
 +        int64_t pm_late_wc = 0;                     /* first late drop of the current run (no picture shown since) */
++        int64_t pm_late_hc = 0;                     /* T-600: content index of its first late picture */
 +        int     relock_held = 0;                    /* T-582: re-locked, the old picture still on air until the new one */
 +        int64_t back_run = 0;                       /* T-582: pictures in a row more than PTV_SURPLUS_US behind the cursor */
 +        if (v->is_master)
@@ -23588,6 +23765,7 @@ index 0000000000..24140d3874
 +             * film path's own promotion). */
 +            av_frame_unref(held); av_frame_move_ref(held, nextf); av_frame_free(&nextf);
 +            next_have = 0; have = 1; fresh = 1; held_src_pts = held->pts; vgap_park = 0;
++            pm_late_wc = 0;                     /* T-600: a picture shown ends a late run */
 +        } else {
 +            /* v0.9.15.2 CADENCE DECIMATION (single-input mirror of the 0.9.13 mosaic multi-pop):
 +             * a frame whose content index does NOT advance past the last emitted tick is SURPLUS —
@@ -23703,11 +23881,24 @@ index 0000000000..24140d3874
 +                    if (hc != PTV_NO_CI && slot < last_vpts + 1) {     /* its slot has passed */
 +                        int64_t late = last_vpts + 1 - slot;
 +                        int64_t rwin = FFMAX(500000, 4 * v->tick_dur_us);
-+                        if (!pm_late_wc)
++                        if (!pm_late_wc) {
 +                            pm_late_wc = nwp;
++                            pm_late_hc = hc;
++                        } else if (hc < pm_late_hc)
++                            pm_late_hc = hc;            /* the source's time stepped back inside the run: span from here */
++                        /* 2.3 T-600: every picture late = late pictures for rwin AND their content running on through
++                         * half of it (a late stream advances its content with the wall, at any picture rate, in bursts
++                         * too). The window alone timed the first late picture to the latest: the two or three
++                         * consecutive pre-hole pictures a source stall delivers late, one each side of the hole, passed
++                         * it — a resync by the hole's length on a straggler, then back down on the first post-hole
++                         * picture ("far ahead of the house"); an audio frame at the door took the passing D (+5 s) and
++                         * the resampler padding it left came out only when the sound returned (gate sync_storm_2
++                         * without the bank: 0x5ac dark 4.2 s; probe: 2-3 late pictures, 33-67 ms of content, over
++                         * 0.7-6.5 s at every hole of the storm) */
 +                        if (v->is_master && late <= PTV_SLIP_T) {
 +                            ptv_pmap_set(su, dt + late, "slip: the picture came late, no cushion");
-+                        } else if (v->is_master && nwp - pm_late_wc >= rwin) {
++                        } else if (v->is_master && nwp - pm_late_wc >= rwin &&
++                                   (hc - pm_late_hc) * v->tick_dur_us >= rwin / 2) {
 +                            ptv_pmap_set(su, last_vpts + 1 - hc, "resync: every picture late");
 +                        } else {
 +                            v->late_drop++;
@@ -23811,6 +24002,7 @@ index 0000000000..24140d3874
 +                    av_frame_unref(held); av_frame_move_ref(held, f); av_frame_free(&f);
 +                    have = 1; fresh = 1; held_src_pts = held->pts;   /* capture before emit overwrites it */
 +                    pops++;
++                    pm_late_wc = 0;                     /* T-600: a picture shown ends a late run */
 +                    if (pops < 3) {
 +                        int64_t hc = content_index(v, held->pts);
 +                        /* v0.9.15.3: surplus = maps to already-PLAYED content (last_content_vpts), NOT to the
@@ -24027,17 +24219,59 @@ index 0000000000..24140d3874
 +                        if (dw && dw >= nw - ep - 5000000)
 +                            ep = 0;
 +                    }
-+                    if (ep > 0) {                                     /* a >=200ms starvation episode just ended */
-+                        ep_prev_us = ep_last_us; ep_last_us = nw;
-+                        /* 1.0.1-pre10 (e): 10min GROW suppression after a CUSHION_RELEASE —
-+                         * under a persistent decode deficit the very next episode pair would
-+                         * re-GROW seconds after the release and the pair would flap once a
-+                         * minute; while the contradiction persists the tier belongs at base.
-+                         * cr_last_rel stays 0 when PTV_NO_CUSHREL (condition unchanged). */
-+                        if (g_curt.cur_sp < raised_sp && ep_prev_us && nw - ep_prev_us < 3600LL * 1000000 &&
-+                            (!cr_last_rel || nw - cr_last_rel >= 600LL * 1000000))
-+                            cushion_escalate(CUSHION_GROW, nw - ep_prev_us, ep);
-+                    } else if (g_curt.cur_sp > base_sp && ep_last_us && nw - ep_last_us > 6LL * 3600 * 1000000) {
++                    /* 2.3.0-pre6 T-589: frame_q empty across a hole the regulator measured (the source stopped as long as
++                     * its PCR jumped) is lost content played at its moment, not late delivery — a deeper cushion cannot
++                     * bring it back and only adds delay (the frame synchronizer keeps ONE fixed delay). Counted, two such
++                     * holes (TOLLY_TV glo-8: 2.5 s + 3.1 s, 4.6 min apart) raised the target 25 -> 100 frames and the servo
++                     * ran the house 0.6 % slow to fill it: +3 s of latency for good. Each episode is parked and judged 3 s
++                     * after it ended (the regulator may see the hole's PCR just after the first resumed pictures), against
++                     * the windows the holes play in on the release timeline (ptv_reg_hole_overlaps) */
++                    {
++                        int pi, pend = 0, force = -1;
++                        if (ep > 0) {                                 /* park it in a free slot, else judge the oldest now */
++                            int slot = 0;
++                            for (pi = 1; pi < 16; pi++)
++                                if (pd_e[pi] < pd_e[slot])
++                                    slot = pi;
++                            if (pd_e[slot])
++                                force = slot;
++                            pd_s[16] = pd_s[slot]; pd_e[16] = pd_e[slot];
++                            pd_s[slot] = nw - ep; pd_e[slot] = nw;
++                        }
++                        ep = 0;
++                        for (;;) {                                    /* judge the due ones, oldest first */
++                            int64_t ev_s, ev_e;
++                            int k = -1;
++                            if (force >= 0) {
++                                k = 16; force = -1;
++                            } else {
++                                for (pi = 0; pi < 16; pi++)
++                                    if (pd_e[pi] && nw - pd_e[pi] >= 3000000 && (k < 0 || pd_e[pi] < pd_e[k]))
++                                        k = pi;
++                            }
++                            if (k < 0)
++                                break;
++                            ev_s = pd_s[k]; ev_e = pd_e[k]; pd_e[k] = 0;
++                            if (ptv_reg_hole_overlaps(ev_s, ev_e))
++                                continue;
++                            ep = ev_e - ev_s;                         /* a >=200ms starvation episode, no hole */
++                            ep_prev_us = ep_last_us; ep_last_us = ev_e;
++                            /* 1.0.1-pre10 (e): 10min GROW suppression after a CUSHION_RELEASE —
++                             * under a persistent decode deficit the very next episode pair would
++                             * re-GROW seconds after the release and the pair would flap once a
++                             * minute; while the contradiction persists the tier belongs at base.
++                             * cr_last_rel stays 0 when PTV_NO_CUSHREL (condition unchanged). */
++                            if (g_curt.cur_sp < raised_sp && ep_prev_us && ev_e - ep_prev_us < 3600LL * 1000000 &&
++                                (!cr_last_rel || ev_e - cr_last_rel >= 600LL * 1000000))
++                                cushion_escalate(CUSHION_GROW, ev_e - ep_prev_us, ep);
++                        }
++                        for (pi = 0; pi < 16; pi++)
++                            if (pd_e[pi])
++                                pend = 1;
++                        if (pend)
++                            ep = 1;                                   /* an unjudged episode is no quiet time */
++                    }
++                    if (!ep && g_curt.cur_sp > base_sp && ep_last_us && nw - ep_last_us > 6LL * 3600 * 1000000) {
 +                        cushion_escalate(CUSHION_SHRINK, 0, 0);
 +                    }
 +                }
@@ -24779,10 +25013,10 @@ index 0000000000..24140d3874
 +
 diff --git a/fftools/ptvencoder_demux.c b/fftools/ptvencoder_demux.c
 new file mode 100644
-index 0000000000..ce5eceff5a
+index 0000000000..b8358e226f
 --- /dev/null
 +++ b/fftools/ptvencoder_demux.c
-@@ -0,0 +1,3316 @@
+@@ -0,0 +1,3412 @@
 +#include <unistd.h>   /* _exit() — 2.0.0-pre5 reshaped-source exit, the pre26 wedge-free fatal path */
 +#include <stdio.h>
 +#include <stdlib.h>
@@ -25710,6 +25944,10 @@ index 0000000000..ce5eceff5a
 +    mask = 1LL << bits;
 +    half = mask >> 1;
 +    raw  = pkt->dts != AV_NOPTS_VALUE ? pkt->dts : pkt->pts;   /* DTS = decode order = monotonic (B-frame-safe) */
++    if (d->tko_syn && pkt->stream_index == d->tko_syn_si) {
++        d->tko_syn = 0;                       /* 2.3 T-608: a label derived from its PES head is no evidence of its own */
++        raw = AV_NOPTS_VALUE;                 /* (it gets the offset below, as an unlabelled packet did) */
++    }
 +    if (raw != AV_NOPTS_VALUE) {
 +        int64_t wall_now = av_gettime_relative();
 +        int64_t last = d->wrap_last[pkt->stream_index];
@@ -26057,6 +26295,8 @@ index 0000000000..ce5eceff5a
 +    memset(d->amove_to, 0, sizeof(d->amove_to));     /* 2.2.1 T-484: new demuxer, new stream indices */
 +    memset(d->amove_from, 0, sizeof(d->amove_from));
 +    memset(d->amove_seen, 0, sizeof(d->amove_seen));
++    memset(d->tko_ok, 0, sizeof(d->tko_ok));         /* 2.3 T-608: a new demuxer's labels are a new domain */
++    memset(d->tko_phys, 0xff, sizeof(d->tko_phys));
 +    av_log(NULL, AV_LOG_WARNING,
 +           "[PTV-REOPEN] input '%s' re-opened after read failure (#%"PRId64") — resuming as a "
 +           "fresh join (slate/recovery machinery downstream)\n", d->url, d->reopen_cnt);
@@ -26529,6 +26769,7 @@ index 0000000000..ce5eceff5a
 +    DemuxArgs *d = arg;
 +    AVPacket *pkt = av_packet_alloc();
 +    int64_t diag_last = av_gettime_relative();
++    int phys = -1;                         /* 2.3 T-608: the packet's stream before a T-484 take-over remap */
 +    int ret = 0;
 +    int rd_ret = 0, rd_force = 0;   /* 2.0.0-pre5: read result / forced reopen */
 +
@@ -26680,6 +26921,7 @@ index 0000000000..ce5eceff5a
 +         * 19 h outage; the slot re-locked +1801 s and its audio never came back) */
 +        if (d->reopen && d->ifmt->pb && d->ifmt->pb->error) {
 +            d->tail_flushed++;
++            memset(d->tko_ok, 0, sizeof(d->tko_ok));   /* 2.3 T-608: a dropped packet ends every label chain */
 +            av_packet_unref(pkt);
 +            continue;
 +        }
@@ -26690,6 +26932,8 @@ index 0000000000..ce5eceff5a
 +         * before any bookkeeping indexes them (was a heap overflow in demux_unwrap). */
 +        /* 2.2.1 T-484: a moved audio PID's packets go on as the bound stream's (taken over below); the bound PID itself
 +         * flowing again ends it (the source moved back) */
++        phys = pkt->stream_index;                  /* 2.3 T-608: the stream lavf read it from */
++        d->tko_syn = 0;
 +        if (pkt->stream_index < PTV_AMOVE_MAX) {
 +            int si = pkt->stream_index;
 +            if (d->amove_from[si]) {
@@ -26697,6 +26941,8 @@ index 0000000000..ce5eceff5a
 +                d->amove_to[ni] = 0;
 +                d->amove_from[si] = 0;
 +                d->amove_seen[ni] = 0;
++                if (si < PTV_AAC_LBL)
++                    d->tko_ok[si] = 0;                 /* T-608: the bound PID's own labels from here */
 +                av_log(NULL, AV_LOG_WARNING, "[PTV-SRC] input '%s': audio pid 0x%x flows again — the take-over of pid 0x%x "
 +                       "ends\n", d->url, d->ifmt->streams[si]->id, d->ifmt->streams[ni]->id);
 +            } else if (d->amove_to[si])
@@ -26850,12 +27096,26 @@ index 0000000000..ce5eceff5a
 +            static const int adts_rate[16] = { 96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050,
 +                                               16000, 12000, 11025, 8000, 7350 };
 +            const AVStream *ast = d->ifmt->streams[pkt->stream_index];
-+            int si = pkt->stream_index, rate = adts_rate[(pkt->data[2] >> 2) & 0xF];
++            int si = pkt->stream_index, rate = adts_rate[(pkt->data[2] >> 2) & 0xF], hdr = rate;
++            if (d->tko_phys[si] != phys) {
++                /* 2.3 T-608: another physical stream (a take-over starts or ends): its header rate is learned afresh
++                 * (the old PID's stable rate re-timed the new PID's first PES) and no label chain crosses */
++                if (phys != si)
++                    av_log(NULL, AV_LOG_INFO, "[PTV-DEMUX] input '%s': stream #%d now from pid 0x%x (never probed) — "
++                           "labels of its frames inside a PES derived from their ADTS headers\n", d->url, si,
++                           d->ifmt->streams[phys]->id);
++                d->tko_phys[si]        = phys;
++                d->tko_ok[si]          = 0;
++                d->aac_rate_cand[si]   = d->aac_rate_n[si] = d->aac_rate_stable[si] = 0;
++                d->aac_ok[si]          = 0;
++            }
 +            /* only a STABLE header rate (3 frames in a row) counts, and only while it differs from the rate lavf times
 +             * the frames with: one damaged header (bit flips, loss) must never re-time a PES — it did (+405 ms for
 +             * good after sync_bitflip_100, -555 ms after loss_100: a forward re-time padded, the next PES label then
 +             * read as a backward relabel and was erased). An unswitched stream is left exactly as lavf labels it. */
-+            if (rate == d->aac_rate_cand[si]) {
++            if (phys != si && (pkt->flags & AV_PKT_FLAG_CORRUPT))
++                ;                                  /* 2.3 T-608: a corrupt taken-over frame's header teaches no rate */
++            else if (rate == d->aac_rate_cand[si]) {
 +                if (d->aac_rate_n[si] < 3 && ++d->aac_rate_n[si] == 3)
 +                    d->aac_rate_stable[si] = rate;
 +            } else {
@@ -26863,12 +27123,42 @@ index 0000000000..ce5eceff5a
 +                d->aac_rate_n[si]    = 1;
 +            }
 +            rate = d->aac_rate_stable[si];
++            if (phys != si) {
++                /* 2.3 T-608 (see tko_next): a taken-over PID's frame without a label gets the previous label + the
++                 * frame's duration, 1024 / the ADTS rate (the core rate for HE-AAC): the stable header rate (T-348, 3 in a
++                 * row: one damaged header does not re-time a PES); before there is one, its own header's only when the
++                 * header before it said the same (else no chain: the frames stay unlabelled, as before). A corrupt
++                 * packet or another physical stream ends the chain; at most 64 in a row (longer than any PES). A label
++                 * derived here is this chain's alone: T-348 below leaves it be */
++                int     fr = rate > 0 ? rate : d->aac_rate_n[si] >= 2 && hdr == d->aac_rate_cand[si] ? hdr : 0;
++                int64_t fd = fr > 0 ? av_rescale_q(1024, (AVRational){ 1, fr }, ast->time_base) : 0;
++                int     lab;
++                if ((pkt->flags & AV_PKT_FLAG_CORRUPT) || fd <= 0)
++                    d->tko_ok[si] = 0;
++                if (pkt->pts == AV_NOPTS_VALUE && pkt->dts == AV_NOPTS_VALUE && d->tko_ok[si] && d->tko_n[si] < 64) {
++                    pkt->pts = pkt->dts = d->tko_next[si];
++                    d->tko_n[si]++;
++                    d->tko_fill++;
++                    d->tko_syn    = 1;
++                    d->tko_syn_si = si;
++                }
++                lab = pkt->pts != AV_NOPTS_VALUE || pkt->dts != AV_NOPTS_VALUE;
++                if (lab && !d->tko_syn)
++                    d->tko_n[si] = 0;
++                if (lab && !(pkt->flags & AV_PKT_FLAG_CORRUPT) && fd > 0) {
++                    d->tko_next[si] = (pkt->pts != AV_NOPTS_VALUE ? pkt->pts : pkt->dts) + fd;
++                    d->tko_ok[si]   = 1;
++                    if (pkt->duration <= 0)
++                        pkt->duration = fd;
++                } else
++                    d->tko_ok[si] = 0;
++            }
 +            if (rate > 0 && ast->codecpar->sample_rate > 0 &&     /* lavf: frame_size / sample_rate (2048 for HE-AAC) */
 +                av_rescale_q(ast->codecpar->frame_size > 0 ? ast->codecpar->frame_size : 1024,
 +                             (AVRational){ 1, ast->codecpar->sample_rate }, ast->time_base) !=
 +                av_rescale_q(1024, (AVRational){ 1, rate }, ast->time_base)) {
 +                int64_t dur = av_rescale_q(1024, (AVRational){ 1, rate }, ast->time_base);
-+                if (pkt->pos < 0 && d->aac_ok[si] && pkt->pts != AV_NOPTS_VALUE && pkt->pts != d->aac_next[si] &&
++                if (!d->tko_syn && pkt->pos < 0 && d->aac_ok[si] && pkt->pts != AV_NOPTS_VALUE && pkt->pts != d->aac_next[si] &&
 +                    !(pkt->flags & AV_PKT_FLAG_CORRUPT)) {
 +                    if (rate != d->aac_rate[si]) {
 +                        d->aac_rate[si] = rate;
@@ -26886,6 +27176,10 @@ index 0000000000..ce5eceff5a
 +                }
 +            } else
 +                d->aac_ok[si] = 0;                 /* lavf's timing is right: nothing to chain */
++        } else if (pkt->stream_index < PTV_AAC_LBL) {
++            d->tko_ok[pkt->stream_index] = 0;      /* 2.3 T-608: no ADTS frame: no label chain across it, and on a */
++            if (phys != pkt->stream_index)         /* taken-over PID the next ADTS frame starts afresh (rate, take-over */
++                d->tko_phys[pkt->stream_index] = -1;   /* line); a bound stream keeps its rate (Fable review of pre8) */
 +        }
 +        if (g_diag) {
 +            int64_t now = av_gettime_relative();
@@ -27362,6 +27656,16 @@ index 0000000000..ce5eceff5a
 + * 0.9.18 M3: the write body (target computation + ceiling advisory + stores + gate rewrite +
 + * log) moved verbatim to cushion_escalate(BANK_ESCALATE); the demux-side decay bookkeeping
 + * stays here. */
++/* 2.3.0-pre6 T-589: the auto-bank is opt-in; where it would have armed, the input is still classified bursty for as long as
++ * the bank would have lived (a lone stall 10 min, a pattern the bank decay) — the clock estimator's v0.9.15.3 guard
++ * (clump windows are not a clock measurement) keys on that, not on a bank (Codex review 2026-12-13) */
++static void ptv_bursty_mark(int64_t now, int64_t life_us)
++{
++    int64_t until = now + life_us;
++    if (until > atomic_load_explicit(&g_bursty_until, memory_order_relaxed))
++        atomic_store_explicit(&g_bursty_until, until, memory_order_relaxed);
++}
++
 +static void ptv_autobank_escalate(DemuxArgs *d, int64_t worst_us, int64_t now)
 +{
 +    d->by_bank_last_q = now;
@@ -27436,6 +27740,24 @@ index 0000000000..ce5eceff5a
 +        }
 +        d->by_big_wc  = now;
 +        d->by_big_gap = gap;
++    } else if (!d->autobank && d->single && gap >= 3000000) {   /* 2.3.0-pre6 T-589: no bank, still bursty */
++        /* 2.3.0-pre7 T-598: a stall while a pattern's classification still lives refreshes it, as the armed pattern bank
++         * escalates on any stall (not only one within 30 min): a lone 3 s stall 40 min after a cadence got 10 min, the
++         * coarse estimator re-acquired 40 min before the bank would have retired (Codex review of pre6). Unregulated
++         * inputs only: a regulated one follows its regulator's PCR fit, which the classification would bar 60 min more
++         * (Codex review of the fix). The bank retired at a 60 s window close, the classification at its exact time: a
++         * stall in between is a pattern with the bank, lone here (accepted, LOW) */
++        int recent = (d->by_big_wc && now - d->by_big_wc <= 1800000000LL) ||
++                     (now < d->by_pat_until && !ptv_regulate_on(d->est ? d->est->reg_k : -1));
++        ptv_bursty_mark(now, recent ? g_cp.bank_decay_us : 600000000LL);
++        if (recent)
++            d->by_pat_until = now + g_cp.bank_decay_us;
++        if (g_diag)
++            av_log(NULL, AV_LOG_INFO, "[PTV-BURSTY] no bank: a %.1f s stall (%s) — classified bursty %.0f s more\n",
++                   gap / 1e6, recent ? "pattern" : "lone",
++                   (atomic_load_explicit(&g_bursty_until, memory_order_relaxed) - now) / 1e6);
++        d->by_big_wc  = now;
++        d->by_big_gap = gap;
 +    }
 +}
 +
@@ -27484,12 +27806,13 @@ index 0000000000..ce5eceff5a
 +                     * burst-poisoned ema must not survive into follow (Unique TV latched
 +                     * +28450ppm). The BURSTY classifier is exactly the "windows are garbage
 +                     * here" signal. Re-acquires from scratch if the bank ever decays away. */
-+                    if (atomic_load_explicit(&g_bank_us, memory_order_relaxed) > 0) {
++                    if (ptv_src_bursty()) {   /* 2.3.0-pre6 T-589: bank armed, or bursty with the bank off */
 +                        if (!e->cf_frozen) {
 +                            e->cf_frozen = 1;
 +                            av_log(NULL, AV_LOG_WARNING,
-+                                   "[PTV-CLOCK] estimator frozen+reset — BURSTY channel (bank armed), "
-+                                   "clump windows are not a clock measurement\n");
++                                   "[PTV-CLOCK] estimator frozen+reset — BURSTY channel (%s), "
++                                   "clump windows are not a clock measurement\n",
++                                   atomic_load_explicit(&g_bank_us, memory_order_relaxed) > 0 ? "bank armed" : "stalls");
 +                        }
 +                        e->cf_ema_q20 = (1 << 20); e->cf_chunks = 0; e->cf_la_acc = e->cf_la_tot = 0;
 +                        atomic_store_explicit(&e->cf_rate_q20, (int64_t)(1 << 20), memory_order_relaxed);
@@ -27723,6 +28046,12 @@ index 0000000000..ce5eceff5a
 +                            av_log(NULL, AV_LOG_INFO,
 +                                   "[PTV-BURSTY] %d stall%s >=1.5s in the last 60s (worst %.1fs) — below auto-bank threshold\n",
 +                                   d->by_gap_cnt, d->by_gap_cnt == 1 ? "" : "s", d->by_max_gap / 1e6);
++                    } else if (d->single && d->by_gap_cnt > 0 && !ptv_regulate_on(d->est ? d->est->reg_k : -1)) {
++                        /* 2.3.0-pre6 T-589: the auto-bank is opt-in — the minute is still said (a regulated input says it
++                         * at its regulator) */
++                        av_log(NULL, AV_LOG_INFO,
++                               "[PTV-BURSTY] %d stall%s >=1.5s in the last 60s (worst %.1fs) — no bank (the burst buffer is "
++                               "opt-in: -regulate D)\n", d->by_gap_cnt, d->by_gap_cnt == 1 ? "" : "s", d->by_max_gap / 1e6);
 +                    } else if (!d->single && d->by_gap_cnt > 0)  /* 2.2 T-438: a mosaic slot measured but never said */
 +                        av_log(NULL, AV_LOG_INFO, "[PTV-BURSTY] in%d %d stall%s >=1.5s in the last 60s (worst %.1fs) — "
 +                               "mosaic slot\n", d->rsync_slot, d->by_gap_cnt, d->by_gap_cnt == 1 ? "" : "s",
@@ -27733,7 +28062,8 @@ index 0000000000..ce5eceff5a
 +                                av_log(NULL, AV_LOG_INFO, "[PTV-BURSTY] stalls in a cadence — a pattern: the bank stays and "
 +                                       "fills, retires after %llds of quiet\n", (long long)(g_cp.bank_decay_us / 1000000));
 +                            ptv_autobank_escalate(d, d->by_max_gap, bw);
-+                        } else if (d->single && !ptv_regulate_on(d->est ? d->est->reg_k : -1) &&
++                        } else if (d->single && (ptv_bursty_mark(bw, g_cp.bank_decay_us), d->by_pat_until = bw + g_cp.bank_decay_us, 1) &&
++                                   !ptv_regulate_on(d->est ? d->est->reg_k : -1) &&
 +                                   (int64_t)g_preroll_ms < (d->by_max_gap * 12 / 10) / 1000) {
 +                            /* 2.3 T-552: the advice names the one opt-in, -regulate (was the v0.9 deep prime
 +                             * PTV_PREROLL_MS/PTV_VIDEOQ); a regulated input is advised by its regulator */
@@ -28101,10 +28431,10 @@ index 0000000000..ce5eceff5a
 +
 diff --git a/fftools/ptvencoder_gate.c b/fftools/ptvencoder_gate.c
 new file mode 100644
-index 0000000000..3b5e26d2b8
+index 0000000000..120854d38d
 --- /dev/null
 +++ b/fftools/ptvencoder_gate.c
-@@ -0,0 +1,1130 @@
+@@ -0,0 +1,1141 @@
 +#include <stdio.h>
 +#include <stdlib.h>
 +#include <string.h>
@@ -28161,6 +28491,7 @@ index 0000000000..3b5e26d2b8
 +                                                * so the old 2s default cap-saturated (dlvforced climbing); 3s lets the
 +                                                * precise DTS-match win (dlvforced→0) with margin, harmless on low-hold
 +                                                * channels (match wins well before 3s), still bounds a stuck encoder to 3s. */
++#define PTV_DLV_HOLD_S 60                       /* 2.3 T-583: seconds of audio-ahead the gate FIFO holds (labels as sent) */
 +static int     g_delivery_maxq = 1024;        /* PTV_DELIVERY_MAXQ: hold-FIFO size backstop (total-stall back-pressure point).
 +                                               * v0.9.14.1: default 512->1024 and auto-sized for the AUTO-BANK ceiling like
 +                                               * the deep-preroll path sizes itself (Unique_TV: a 10s bank holds ~470 audio
@@ -29164,6 +29495,16 @@ index 0000000000..3b5e26d2b8
 +     * backlog (packets ~= preroll_ms x out_fps + margin), bounded. Default 350ms -> no change. */
 +    if (g_preroll_ms > 1600) { int pps = out_fps.num > 0 && out_fps.den > 0 ? (int)((out_fps.num + out_fps.den - 1) / out_fps.den) : 60;  /* v0.9.18.4 M6: exact video pkt/s (was pessimistic 60/s) — mutually consistent with deep_prime_pkts' out_fps sizing */
 +        int need = (int)((int64_t)g_preroll_ms * pps / 1000) + 64; if (need > 2048) need = 2048; if (g_videoq < need) g_videoq = need; g_aq_cap = PTV_AQ_PREROLL; }  /* deep prime: also raise the pre-h0 audio ring (default stays 256 = byte-identical) */
++    /* 2.3 T-583: the gate holds what the source labels ahead of its pictures, as sent — the FIFO backstop must not be
++     * the limit first. At 1024 nodes (21.8 s of one AAC track) a source restart that left the audio labelled 35 s ahead
++     * filled it: the audio thread blocked on the full FIFO, the demux audio queue shed its oldest packets, and
++     * aresample padded every shed stretch with as much silence — the lead never drained, ~0.1 s of sound per 1.7 s to
++     * the end (the restartlate construct, labels 35 s apart). Sized for PTV_DLV_HOLD_S of lead at the file's
++     * packet rate: the file's Σ 256/s, or 50/s per audio track (AAC 48 kHz ~47/s) + 64/s for the rest when more tracks
++     * share the FIFO (a mosaic); nodes exist only while held, so a healthy channel (a hold of 2-3 s) is unchanged.
++     * PTV_DELIVERY_MAXQ still overrides. Limit (Codex 2026-12-14, accepted): 50/s covers the broadcast codecs (AAC ~47,
++     * MP2 ~42, AC-3 ~31); a PCM track (pcm_bluray 200/s) would fill it sooner */
++    g_delivery_maxq = FFMAX(g_delivery_maxq, PTV_DLV_HOLD_S * FFMAX(256, 64 + 50 * FFMAX(n_audio, 0)));
 +    { const char *dc = getenv("PTV_DELIVERY_CAP_MS"); if (dc && atoi(dc) > 0) g_delivery_cap_us = (int64_t)atoi(dc) * 1000; }  /* force-release ceiling (A0 ≈1.5–2s) */
 +    { const char *dq = getenv("PTV_DELIVERY_MAXQ");   if (dq && atoi(dq) > 0) g_delivery_maxq = atoi(dq); }                    /* hold-FIFO size backstop */
 +    /* v0.9.18.4 M6: video_q must be able to HOLD the auto-bank ceiling. Measured (59.94 fixture,
@@ -30065,10 +30406,10 @@ index 0000000000..4a0614cfdc
 +#endif /* FFTOOLS_PTVENCODER_LANG_H */
 diff --git a/fftools/ptvencoder_legend.c b/fftools/ptvencoder_legend.c
 new file mode 100644
-index 0000000000..9fb2355a8c
+index 0000000000..e51b9c4190
 --- /dev/null
 +++ b/fftools/ptvencoder_legend.c
-@@ -0,0 +1,876 @@
+@@ -0,0 +1,885 @@
 +#include <stdio.h>
 +#include <stdlib.h>
 +#include <string.h>
@@ -30202,11 +30543,11 @@ index 0000000000..9fb2355a8c
 +        "    -audio_dedup on|off  audio rules: collapse same-programme duplicates (default on)\n"
 +        "    -audio_dedup_chan_strict  audio rules: the channel count also splits duplicate groups\n"
 +        "    -init_hw_device cuda=cuda:N  bind decode, filters and encode to GPU N\n"
-+        "    -nostats            no progress line · -hide_banner: no banner and start-up legend\n"
++        "    -nostats            no progress line · -hide_banner: no banner and legend pointer\n"
 +        "    -stats_period <s>   progress-line interval (default 1; the fleet uses 10)\n"
 +        "  accepted for ffmpeg compatibility, no effect: -y -n -v -loglevel -stats -filter_hw_device\n"
 +        "    -fps_mode -avoid_negative_ts -max_muxing_queue_size -abort_on (logging is always info)\n"
-+        "    -log-legend         describe every log field/line (also printed once at startup), then exit\n"
++        "    -log-legend         describe every log field/line, then exit (startup prints a pointer)\n"
 +        "    -version, -h\n"
 +        "\n"
 +        "  Pacing is automatic: live (wall-clock) for net inputs, media-clock for files.\n"
@@ -30220,8 +30561,9 @@ index 0000000000..9fb2355a8c
 +        "    PTV_VIDEOQ=N        demux->decode packet-queue depth (default 512; raise with deep preroll)\n"
 +        "    PTV_FRAMEQ=N        decode->output frame-buffer capacity (default 160, slots only)\n"
 +        "    PTV_CUSHION_MS=N    adaptive cushion RAISED tier (default 4000, grows on repeated starvation)\n"
-+        "    PTV_CUSHION_MAX_MS  AUTO-BANK ceiling (default 12000): bursty channels self-escalate a\n"
-+        "                        compressed video_q bank to 1.5x their worst stall — no env needed\n"
++        "    PTV_CUSHION_MAX_MS  AUTO-BANK ceiling (default 12000): with PTV_AUTOBANK=1 bursty channels\n"
++        "                        self-escalate a compressed video_q bank to 1.5x their worst stall\n"
++        "                        (2.3.0-pre6: off by default — the burst buffer is opt-in, -regulate D)\n"
 +        "    PTV_DELIVERY_CAP_MS / PTV_DELIVERY_MAXQ   audio delivery-gate sizing (auto-sized normally)\n"
 +        "    PTV_RSS_CAP_MB=N    process RSS ceiling (default 8192; 0 disables): [PTV-MEMCAP] warn at\n");
 +    av_log(NULL, AV_LOG_INFO,
@@ -30246,7 +30588,9 @@ index 0000000000..9fb2355a8c
 +    av_log(NULL, AV_LOG_INFO,
 +        "    PTV_NO_DELIVERY     audio delivery-alignment gate     PTV_NO_DELIVERY_MV ungated mosaics (pre-0.9.12.1)\n"
 +        "    PTV_NO_VDELIVERY    symmetric EARLY-VIDEO hold (pre12; back to video-ahead wire under a buffering -af)\n"
-+        "    PTV_NO_AUTOBANK     runtime bursty-channel bank escalation (back to advisor-only)\n"
++        "    PTV_AUTOBANK=1      2.3.0-pre6: bring back the runtime bursty-channel bank escalation (OFF by default:\n"
++        "                        the burst buffer is per-channel opt-in, -regulate D = a fixed depth); PTV_NO_AUTOBANK =\n"
++        "                        the default (kept for old configs)\n"
 +        "    PTV_NO_CLOCKFOLLOW  following a large verified source-clock offset (>0.5%%; e.g. a fast relay)\n"
 +        "    PTV_NO_QSHED        GOP-coherent video_q overflow shed (back to per-pkt tail-drop = the #32 wedge)\n"
 +        "    PTV_NO_RATCHREL     bank/dlvhold release on the starved-while-flowing contradiction\n"
@@ -30258,12 +30602,12 @@ index 0000000000..9fb2355a8c
 +        "   logging: PTV_DIAG=1 debug lines · PTV_LOG_TS=1 timestamp prefix · see -log-legend for probes\n");
 +}
 +
-+/* v0.9.2 self-documenting log legend. full=0 (compact) describes the always-on `-stats` progress
-+ * line and is printed once at startup below the banner, so every channel log explains itself;
-+ * full=1 (via `-log-legend`, exits after) also documents the PTV_DIAG debug lines + env switches.
++/* v0.9.2 self-documenting log legend (`-log-legend`, exits after): the always-on `-stats` progress line, the
++ * event lines, the PTV_DIAG debug lines + env switches. 2.3: no longer printed at startup — the banner is
++ * followed by one pointer line to it (owner 2026-12-14: 453 lines / 42 KB at every start).
 + * Every av_log call stays under 2 KiB: the PTV_LOG_TS callback formats one call into a 2048-byte buffer
 + * (ptvencoder.c) — a longer chunk lost its tail AND its newline, gluing the next log line onto the legend. */
-+void ptv_print_log_legend(int full)
++void ptv_print_log_legend(void)
 +{
 +    av_log(NULL, AV_LOG_INFO,
 +        "log legend — the always-on `-stats` progress line (one per -stats_period, default 1s):\n"
@@ -30444,12 +30788,16 @@ index 0000000000..9fb2355a8c
 +        "                 2.3 (single input): 'D a -> b s from content X s (why)' = the program delay D (one\n"
 +        "                 program map for every stream: out = label - start + D) changes for content from\n"
 +        "                 label X on; hs= on the status line prints D\n"
-+        "  [PTV-SYNCCHK]  (2.2.1) once per track and event, after 3 s of clean source and 2 s of agreeing\n"
-+        "                 readings: the A/V offset (ledger + vring, + = audio early) — in sync (within 25 ms)\n"
++        "  [PTV-SYNCCHK]  (2.2.1) once per track and event, after 3 s of clean source and 2 s (5 s at 25-60 ms) of\n"
++        "                 agreeing readings: the A/V offset (ledger + vring, + = audio early) — in sync (within 25 ms)\n"
 +        "                 | STEPPED (25 ms .. 5 s stepped out of the audio labels once) | would step ... not\n"
 +        "                 stepped (an erase without a verdict, a mosaic slot, PTV_NO_B2STEP=1) | beyond the 5 s\n");
 +    av_log(NULL, AV_LOG_INFO,
-+        "                 cap | no steady reading. Prints the lipsync= sensor's value to compare.\n"
++        "                 cap | no steady reading | gave up N s after it (2.3.0-pre6 T-593: no decision 60 s after\n"
++        "                 the event — said with the reason, not stepped; re-opened ONCE as 'clean again after a\n"
++        "                 give-up' when the sound pairs on a clean source). A step of 25-60 ms needs 5 s of agreeing\n"
++        "                 readings, its budget 13 s (2.3.0-pre6 T-590: not a damaged source's label wobble). Prints the\n"
++        "                 lipsync= sensor's value to compare.\n"
 +        "                 A mosaic slot (2.2.3 T-515): vring = the slot's realized picture lag against the place\n"
 +        "                 its sound went to, its delay line counted (the paired picture's own lag only when it\n"
 +        "                 is off the realized lag by more than 100 ms)\n"
@@ -30600,7 +30948,10 @@ index 0000000000..9fb2355a8c
 +    av_log(NULL, AV_LOG_INFO,
 +        "health events (always-on):\n"
 +        "  [PTV-BURSTY]   per-minute delivery-stall status (count + worst gap + bank state) while a\n"
-+        "                 channel is bursty-classified; also the auto-bank escalation advisor.\n"
++        "                 channel is bursty-classified; also the advisor for the -regulate opt-in.\n"
++        "                 2.3.0-pre6: the auto-bank is off by default — an unregulated input says\n"
++        "                 '... — no bank (the burst buffer is opt-in: -regulate D)'; the clock\n"
++        "                 estimator stays frozen while the input is bursty, bank or not.\n"
 +        "                 A -regulate input reports it as 'inK ... at the input — regulated: A-B s\n"
 +        "                 held (D d s)', measured where the source arrives (its demuxer sees a paced\n"
 +        "                 stream); A near 0 = the delay barely covers the gaps. A mosaic slot\n"
@@ -30745,8 +31096,6 @@ index 0000000000..9fb2355a8c
 +        "  inK:skres    (0.9.18.7) slot LAYERA erase-residue ledger (ms) — 2.1: always 0; kept for parsers\n"
 +        "  inK:cc       (only on slots with -cc_extract) that slot's captions/a53 (as the single-input cc=)\n"
 +        "  not on the mosaic line: src= (except the start-up waiting heartbeat), hs=, cf=, unreg=, dlvdrop=\n");
-+    if (!full)
-+        return;
 +    av_log(NULL, AV_LOG_INFO,
 +        "\ndebug lines — set PTV_DIAG=1 to enable. These are internal CONTROLLER estimates: useful for\n"
 +        "debugging the pipeline, but they do NOT track on-wire lip-sync (measure that with the oracle):\n"
@@ -30784,10 +31133,11 @@ index 0000000000..9fb2355a8c
 +        "  PTV_TEST_* / PTV_CCTEST_* / PTV_MUXTEST_* / PTV_MUXDIAG variables, never on fleet channels\n"
 +        "defaults (2.1): the program timeline (one classifier per input, 2.3: one program map D on single\n"
 +        "  input, mosaic frame synchronizers) + WUCR occupancy pacing + REPRIME fast refill + ADAPTIVE cushion + delivery\n"
-+        "  gate (single & mosaic) + AUTO-BANK + clock-follow + cadence decimation are all ON — no env\n"
++        "  gate (single & mosaic) + clock-follow + cadence decimation are all ON — no env (2.3.0-pre6: AUTO-BANK\n"
++        "  is OFF, opt-in PTV_AUTOBANK=1; a channel that needs burst depth sets -regulate D)\n"
 +        "  needed for the production posture.\n"
 +        "  Reverts: PTV_NO_WUCR · PTV_NO_REPRIME · PTV_NO_ADAPTIVE ·\n"
-+        "  PTV_NO_DELIVERY_MV · PTV_NO_AUTOBANK · PTV_NO_CLOCKFOLLOW ·\n"
++        "  PTV_NO_DELIVERY_MV · PTV_AUTOBANK=1 · PTV_NO_CLOCKFOLLOW ·\n"
 +        "  PTV_NO_EXACTTICK (re-enables the integer-tick ~10ppm NTSC lip-sync drift; A/B only) ·\n"
 +        "  PTV_NO_PULLDOWN (revert telecine-aware emit: film segments back to dup-fill + hs sawtooth) ·\n"
 +        "  PTV_NO_RSYNC_CORR (residual-sync corrector off; 1.0.1-pre14, DEFAULT ON — parked and\n"
@@ -32256,10 +32606,10 @@ index 0000000000..81c2d59090
 +
 diff --git a/fftools/ptvencoder_regulate.c b/fftools/ptvencoder_regulate.c
 new file mode 100644
-index 0000000000..6c972f2581
+index 0000000000..92c601549c
 --- /dev/null
 +++ b/fftools/ptvencoder_regulate.c
-@@ -0,0 +1,786 @@
+@@ -0,0 +1,829 @@
 +/*
 + * ptvencoder — the input regulator (2.2 T-423)
 + *
@@ -32491,6 +32841,42 @@ index 0000000000..6c972f2581
 +/* the packet's 33-bit PCR base when it carries one on the regulated PID, else -1. 2.2 T-439: a PID that carries a PCR
 + * after the regulated one has carried none for 1 s takes over (the provider moved the PCR with its video:
 + * sync_vpidmove_30, 0x100 -> 0x1e1 — the schedule stopped and the input ran unregulated from the move on) */
++/* 2.3.0-pre6 T-589: the last holes the regulator measured, as the wall-time window their missing content PLAYS in
++ * (the release timeline: the hole's schedule, not its arrival). The output's cushion trigger asks whether a frame_q
++ * starvation lay in one: lost content played at its moment, no late delivery a deeper cushion could absorb. */
++static pthread_mutex_t hole_lock = PTHREAD_MUTEX_INITIALIZER;
++#define HOLE_RING 64                                /* a new hole replaces the one that played out first: 64 holes >= 0.6 s
++                                                     * apart outlive a hold of 35 s + the 3 s verdict */
++static int64_t         hole_s[HOLE_RING], hole_e[HOLE_RING];
++
++static void hole_note(int64_t s, int64_t e)
++{
++    int i, k = 0;
++    pthread_mutex_lock(&hole_lock);
++    for (i = 1; i < HOLE_RING; i++)
++        if (hole_e[i] < hole_e[k])
++            k = i;
++    hole_s[k] = s;
++    hole_e[k] = e;
++    pthread_mutex_unlock(&hole_lock);
++}
++
++int ptv_reg_hole_overlaps(int64_t s, int64_t e)
++{
++    int i, hit = 0;
++    pthread_mutex_lock(&hole_lock);
++    for (i = 0; i < HOLE_RING; i++)                 /* the queue empties inside the window (after the pictures already
++                                                     * decoded have played) and refills just after it closes. An episode
++                                                     * starting up to 1 s after the window still belongs to it (paced
++                                                     * backlog + decoded pictures can carry a short hole past its end):
++                                                     * wrongly exempting a stall right after a hole only delays a GROW to
++                                                     * the next episode, wrongly counting a hole adds delay for 6 h */
++        if (hole_e[i] && s <= hole_e[i] + 1000000 && e >= hole_s[i])
++            hit = 1;
++    pthread_mutex_unlock(&hole_lock);
++    return hit;
++}
++
 +static int64_t ts_pcr(Regulator *r, const uint8_t *p, int64_t now)
 +{
 +    int pid = ((p[1] & 0x1f) << 8) | p[2];
@@ -32742,6 +33128,13 @@ index 0000000000..6c972f2581
 +             * its schedule: the hole plays at its moment and the hold stays D. Continuing the schedule here ate the hold at
 +             * every hole (a Stingray replay: held 8 -> 163 s, FIFO drops, 13 freezes vs 3 unregulated) */
 +            r->acc += d;
++            /* T-589: its window on the release timeline, for the cushion trigger — only a hole the arrivals confirm
++             * (they stopped about as long), on a trusted clock and not the first PCR after a PID move */
++            if (!r->pid_moved && !r->untrusted && stop < INT64_MAX / 4 &&       /* not the reopen sentinel */
++                stop >= dus - FFMAX(500000, dus / 4)) {
++                int64_t rdue = FFMAX(r->anchor_t + av_rescale(r->acc, 1000000, 90000), now);   /* overdue = sent now */
++                hole_note(rdue - dus, rdue);
++            }
 +            if (r->fe_on && !r->untrusted)          /* T-471: the clock ran on through the hole */
 +                fe_feed(r, dus, now);
 +            if (!r->pid_moved && !r->untrusted && now - r->jump_log_wc >= 10000000) {   /* T-444: not the shadow's */
@@ -33048,10 +33441,10 @@ index 0000000000..6c972f2581
 +}
 diff --git a/fftools/ptvencoder_timeline.c b/fftools/ptvencoder_timeline.c
 new file mode 100644
-index 0000000000..beb0da4a6d
+index 0000000000..8aa64486f4
 --- /dev/null
 +++ b/fftools/ptvencoder_timeline.c
-@@ -0,0 +1,1562 @@
+@@ -0,0 +1,1687 @@
 +/*
 + * ptvencoder — 2.1 T-409: the program timeline, source stage (M_in).
 + *
@@ -33115,6 +33508,11 @@ index 0000000000..beb0da4a6d
 +    int64_t old_end_us, new_first_us, new_last_us;
 +    int     new_n;
 +    int     win_passed;                       /* the video went on on its old path during this window (dispatched) */
++    int     wit_no;                           /* T-603: its step back went out as sent (the pictures did not run on past it) */
++    int     ret_n;                            /* T-603: its packets on its path since its last silence (capped) */
++    int     wit_n;                            /* T-603: ... at wit_us */
++    int64_t wit_us, wit_wc;                   /* T-603: its last old-path label dispatched in this window before a picture
++                                               * that ended a silence, and its arrival (AV_NOPTS_VALUE = none) */
 +    int64_t pass_wc;                          /* T-433: its last wall time before a stale old-path picture that ended a
 +                                               * silence in this window (0 = none) — W keeps the silence */
 +    int64_t rep_us, rep_new;                  /* label repair held on this stream (us) / this window's change of it */
@@ -33274,6 +33672,7 @@ index 0000000000..beb0da4a6d
 +            s->step_us = s->step_us ? s->step_us + (dl - s->step_us) / 8 : dl;
 +    }
 +    s->gap1_wc = s->last_wc ? wc - s->last_wc : 0;
++    s->ret_n   = s->gap1_wc >= g_gap_min_us ? 1 : FFMIN(s->ret_n + 1, 1000);
 +    if (s->gap1_wc >= g_gap_min_us) {
 +        s->sil_us = s->gap1_wc;
 +        s->sil_wc = wc;
@@ -33435,6 +33834,72 @@ index 0000000000..beb0da4a6d
 +    }
 +    d->prog_off += av_rescale_q(dk_us, AV_TIME_BASE_Q, (AVRational){ 1, 90000 });
 +    t->k_us     += dk_us;
++}
++
++/* 2.3 T-603: the pictures ran on past an audio's step back: a picture of the video's old path, in this window (dispatched
++ * or held, on an established path), arrived at or after `from_wc` (the audio's step) and went past the crossing point by
++ * TL_PASS_US — on a run of >= 3 pictures since the video's last silence (one or two after it are an outage's stale
++ * tail, T-433; an HLS burst's pictures run on) and before a picture of it that ended a silence inside the window. Its
++ * last label before the window does not count: a mux that sends the pictures ahead put it past the point with no
++ * picture after the step */
++static int tl_witness(const PtvTimeline *t, int vs, int64_t cross_us, int64_t from_wc);
++
++/* T-603: when a stream's new run began arriving (its first held packet of it); the trigger's opened the window: 0. A run
++ * that began with the trigger's (within TL_PASS_US of the window opening: the tracks of a multi-audio channel relabelled
++ * together, their PES interleaved) is the same event: the trigger's witness (Fable review of pre8: the 2nd track's
++ * frames closed the window before a picture arrived after them, and it went out as sent, the tracks |js| apart) */
++static int64_t tl_js(const TlStream *s)
++{
++    return s->new_first_us - (s->old_end_us + (s->step_us ? s->step_us : 20000));
++}
++
++static int64_t tl_run_wc(const PtvTimeline *t, int si, int vs)
++{
++    int i;
++    if (si == t->trig)
++        return 0;
++    for (i = 0; i < t->nheld; i++)
++        if (t->held[i].si == si && t->held[i].path == 1) {
++            int64_t wc = t->held[i].wc;
++            /* ... or the same label step as the trigger's crossed run (a low-bitrate track's first PES can arrive
++             * later than TL_PASS_US), begun while the pictures still ran: within TL_PASS_US of a dispatched old-path
++             * picture of this window, before a picture that ended a silence. Either way only when the trigger's run
++             * crossed (Fable review of aeaeb86207; Codex reviews of 3a8cb9f37d and pre9: a rejected trigger run, or a
++             * restart of its own during a video pause, is not the event) */
++            if (t->st[t->trig].res == 1 &&
++                (wc - t->open_wc <= TL_PASS_US ||
++                 (vs >= 0 && llabs(tl_js(&t->st[si]) - tl_js(&t->st[t->trig])) <= 150000 &&
++                  t->st[vs].wit_us != AV_NOPTS_VALUE && wc - t->st[vs].wit_wc <= TL_PASS_US &&
++                  (!t->st[vs].pass_wc || wc <= t->st[vs].pass_wc))))
++                return 0;
++            return wc;
++        }
++    return 0;
++}
++
++static int tl_witness(const PtvTimeline *t, int vs, int64_t cross_us, int64_t from_wc)
++{
++    const TlStream *v = &t->st[vs];
++    int64_t end = AV_NOPTS_VALUE, prev = v->last_wc;
++    int i, n = v->ret_n;
++    if (!v->ok)
++        return 0;
++    if (v->wit_us != AV_NOPTS_VALUE && v->wit_wc >= from_wc && v->wit_n >= 3 && v->wit_us > cross_us + TL_PASS_US)
++        return 1;
++    for (i = 0; i < t->nheld && !v->pass_wc; i++) {
++        const TlPkt *h = &t->held[i];
++        if (h->si != vs)
++            continue;
++        if (prev && h->wc - prev >= g_gap_min_us)
++            break;
++        prev = h->wc;
++        if (h->path == 0 && h->s_us != AV_NOPTS_VALUE) {
++            n++;
++            if (h->wc >= from_wc && n >= 3 && h->s_us > cross_us + TL_PASS_US)
++                end = h->s_us;
++        }
++    }
++    return end != AV_NOPTS_VALUE;
 +}
 +
 +/* Walk one stream's held packets (arrival order) against its path: mark old / new (the run it ends on) / drop (runs
@@ -34119,8 +34584,24 @@ index 0000000000..beb0da4a6d
 +                s->rep_new = -js;
 +                if (llabs(s->rep_big + s->rep_new) < 500000)
 +                    s->rep_new = -s->rep_big; /* the return leg: back to no repair, not a residue of the two PES grids */
-+            } else if (js < -150000)
-+                s->rep_new = -js;
++            } else if (js < -150000) {
++                /* 2.3 T-603: "its sound runs on" needs the pictures running on past it (tl_witness) when an audio opened
++                 * the window; else the step is no proven relabel: labels as sent (t583s: the sound back 12 s before its
++                 * pictures after an outage, its new run 221 ms under its old end — repaired, lip sync +243 ms for good).
++                 * No video, a video-opened window, or a step past the repair bound (2 s, labels as sent below): as before */
++                if (js <= -2000000 || vs < 0 || vs >= t->nst || t->trig == vs ||
++                    d->ifmt->streams[t->trig]->codecpar->codec_type != AVMEDIA_TYPE_AUDIO ||
++                    tl_witness(t, vs, t->st[t->trig].old_end_us, tl_run_wc(t, si, vs))) {
++                    s->rep_new = -js;
++                } else {
++                    int j, rep = 0;
++                    s->wit_no = 1;
++                    for (j = 0; j < t->nst; j++)
++                        rep |= t->st[j].dense && t->st[j].res == 1 && t->st[j].rep_new > 0;
++                    if (!rep)                 /* (another audio repaired: the headline stays its; the brackets tell) */
++                        cls = "single-stream step back without the pictures running on past it, labels as sent";
++                }
++            }
 +            else if (js > step && s->rep_us - s->rep_big > 0)
 +                s->rep_new = -FFMIN(js, s->rep_us - s->rep_big);
 +            if (!big && llabs(s->rep_us - s->rep_big + s->rep_new) > 2000000)
@@ -34172,6 +34653,28 @@ index 0000000000..beb0da4a6d
 +        int64_t jv = v->new_first_us - (v->old_end_us + (v->step_us ? v->step_us : 20000));
 +        for (si = 0; si < t->nst; si++) {
 +            TlStream *s = &t->st[si];
++            /* 2.3 T-591: a run of its own here (a hiccup on its old path at the switch: a few frames lost to the corrupt
++             * datagram) is not this step — with another audio crossing with the video, the T-463 rule above (no audio
++             * crossed) did not take it, so it stayed "crossed" by its hiccup: its old-path packets went out on the NEW
++             * offset, a +12844 s jump into the resampler, the sound dead 9 min until a sync_check restart (cow-2
++             * PATRIOT-Racer_TV 2026-12-12 04:50, pre4: the video and the MP2 crossed together, the transcoded AC-3 lost
++             * 0.128 s and crossed 0.28 s later). Old content like any audio that did not cross: awaited on the new path.
++             * T-599: only with another audio crossing (n_aud_cross), as above; with none the T-463 sweep decides — it undoes
++             * the clock of its own of an audio that stepped first, alone (muted), when the video steps onto it. Taken here,
++             * that audio was awaited and its packets went out on the step it had already taken: -14768 s into the
++             * resampler, the slot's sound dark 5.3 s (gate sync_excursion) */
++            if (n_aud_cross && s->dense && si != vs && s->res == 1 && !s->await_more &&
++                d->ifmt->streams[si]->codecpar->codec_type == AVMEDIA_TYPE_AUDIO) {
++                int64_t ja  = s->new_first_us - (s->old_end_us + (s->step_us ? s->step_us : 20000));
++                int64_t hk  = s->hk_wc && t->open_wc - s->hk_wc <= 3000000 ? s->hk_us : 0;
++                int64_t tol = FFMAX(TL_SAME_US, llabs(jv) / 1000);
++                /* T-481: the rest of a hole it kept alone (the partner count above took ja + hk) is its crossing */
++                if (llabs(ja) < TL_BIG_US && llabs(ja - jv) > tol && !(hk && llabs(ja + hk - jv) <= tol) &&
++                    !(own_off(s) && llabs(own_off(s) + jv) < TL_SAME_US)) {
++                    s->res        = 0;
++                    s->old_end_us = s->new_last_us;   /* its old path ends after the hiccup's packets */
++                }
++            }
 +            if (!s->dense || si == vs || s->res == 1 || s->await_more || d->ifmt->streams[si]->codecpar->codec_type != AVMEDIA_TYPE_AUDIO ||
 +                !((flowing(t, s) && !sil_out) || has_held(t, si)))
 +                continue;
@@ -34193,8 +34696,14 @@ index 0000000000..beb0da4a6d
 +                       J / 1e6, W / 1e6, dmg ? " (damaged)" : "", keep / 1e6, erase / 1e6, fd ? erase / fd : 0,
 +                       k_new / 1e6);
 +        for (si = 0; si < t->nst; si++)
-+            if (t->st[si].dense && t->st[si].res == 1)
-+                av_bprintf(&bp, " [s%d %+.3f s]", si, (t->st[si].new_first_us - t->st[si].old_end_us) / 1e6);
++            if (t->st[si].dense && t->st[si].res == 1) {
++                av_bprintf(&bp, " [s%d %+.3f s", si, (t->st[si].new_first_us - t->st[si].old_end_us) / 1e6);
++                if (t->st[si].rep_new)        /* T-603: each stream's own remedy (two audios can differ) */
++                    av_bprintf(&bp, ", repaired %+.3f s", t->st[si].rep_new / 1e6);
++                else if (t->st[si].wit_no)
++                    av_bprintf(&bp, ", the pictures did not run on past it");
++                av_bprintf(&bp, "]");
++            }
 +        av_bprintf(&bp, " window %.2f s, %d held", (av_gettime_relative() - t->open_wc) / 1e6, t->nheld);
 +        av_log(NULL, prog_event ? AV_LOG_WARNING : AV_LOG_INFO, "%s\n", bp.str);
 +        av_bprint_finalize(&bp, NULL);
@@ -34429,6 +34938,11 @@ index 0000000000..beb0da4a6d
 +                s->pass_wc = s->last_wc;      /* T-433: a stale picture after a silence is no flow — the wall keeps it */
 +            path_take(s, s_us, nw);
 +            s->win_passed = 1;
++            if (!s->pass_wc) {                /* T-603: a witness, until a picture ended a silence */
++                s->wit_us = s_us;
++                s->wit_wc = nw;
++                s->wit_n  = s->ret_n;
++            }
 +            if (window_over(d, t, nw) || window_resolved(d, t, 0)) {
 +                ret = ptv_demux_dispatch(d, pkt);
 +                return ret < 0 ? ret : close_window(d, t);
@@ -34545,6 +35059,10 @@ index 0000000000..beb0da4a6d
 +        for (int i = 0; i < t->nst; i++) {     /* a stream the window never classifies keeps its path */
 +            t->st[i].old_end_us = t->st[i].open_us = t->st[i].last_us;
 +            t->st[i].win_passed = 0;
++            t->st[i].wit_no     = 0;
++            t->st[i].wit_us     = AV_NOPTS_VALUE;
++            t->st[i].wit_wc     = 0;
++            t->st[i].wit_n      = 0;
 +            t->st[i].pass_wc    = 0;
 +        }
 +        if (d->disturb_epoch)
