@@ -105,16 +105,61 @@ index 3ffcedf1b8..26f4687d63 100644
      fftools/textformat/tf_compact.o   \
 diff --git a/fftools/ptvencoder-changelog.md b/fftools/ptvencoder-changelog.md
 new file mode 100644
-index 0000000000..d81eb01b64
+index 0000000000..d2a790972d
 --- /dev/null
 +++ b/fftools/ptvencoder-changelog.md
-@@ -0,0 +1,7307 @@
+@@ -0,0 +1,7352 @@
 +# ptvencoder version history
 +
 +Per-release notes, extracted verbatim from the `ptvencoder.c` header on 2026-07-03
 +(the in-code block had grown to ~190 comment lines). **Add new release notes HERE,**
 +keep only the current `PTVENCODER_VERSION` define in the source. This file is part of
 +the v2 `0001` patch (additive, travels with the source to the build box).
++
++## 2.3.0-pre14 — 2.3.0-pre13 + sound never enters further ahead of the house than a picture may (T-664)
++
++**T-664: no sound for up to 46 minutes after a source returned on a clock far ahead.** When the returning sound came
++before the new pictures, its frames were placed with the old program delay D, thousands of seconds in the future;
++aresample=async filled the gap with silence until its buffer was full (2796 s) and the track stayed silent long after the
++source was back (cow-1 FaithNFreedom_TV on pre13, 2026-12-21; glo-1 Nilo_Filmes on 2.2.x, 46 min). Three ways in: a frame
++kept in a hold carried the D of its read (T-637, pre13), a frame labelled a few ms before the first new picture found the
++older D, or the source first sent its old picture buffer while its sound was on the new clock.
++- one rule at the sound's door: a frame further ahead of the house than the clock lets a picture run takes the newest D if
++  that puts it within the bound; if no D does (beyond the bound + the 60 s lead the delivery gate can hold), it is not
++  played and the silence fill goes on: `[PTV-ADISC] ... sound labelled far ahead of the house (N s)`, at most once a minute
++- the cushion target is atomic: the demux and audio threads read it
++Keys vt-t664n (no pictures for 40 s after the sound; pre13 FAIL, 2.2.7 PASS) and vt-t664o (old pictures first; pre13 and
++2.2.7 FAIL): PASS, lip sync 0 ms.
++
++**T-665: no sound for 2-3 s on a source that keeps dropping out.** aresample=async pads a long forward step into its own
++buffer and gives the silence out only as more frames come in. One frame placed 4.6 s ahead just before the program's delay
++stepped back, the next ones dropped behind the door, and 3.5 s of silence stayed in the buffer. A step of 0.5 to 60 s is
++now filled with silent frames at the door (`[PTV-ACOMP] ... filled with silence`); shorter and longer ones as before.
++
++## 2.3.0-pre13 — 2.3.0-pre12 + sound kept in a hold keeps the D of its read (T-637) + no audio wire gap after a reopen with an unidentified audio (T-640 part 1)
++
++**T-637: sound kept in a hold keeps its D.** The ring (T-586) feeds the sound read during a hold when the source
++returns. The door looked D up by label at that moment, so a map change made in the hold (the video's resync) moved
++those frames too: +1.9 s, silence before them (a short stall, vt-t636o in the pre12 gate). Each kept frame now carries
++the D snapshot of its read; the format-switch replay carries it per frame and synthesized silence never inherits it.
++Key vt-t637: pre12 FAIL, pre13 PASS.
++
++**T-640 part 1: no dark audio PID after a reopen with an unidentified audio.** After a reopen whose audio the probe
++could not identify, the hold fill stopped with the fresh picture and the track's own silence fill was stamped from the
++last pre-loss label, behind the door, and trimmed whole: the audio PID went dark for 12-15 s (TV+M).
++- the hold fill closes only once a real frame has passed the door (also the video-only-hold close); a close decided
++  before the format converter is carried through it and taken once, by the real frame only
++- the track's silence fill hands over to an open hold fill (door-stamped, follows the picture on air)
++- the demux keeps sending sentinels to a track whose hold is open
++- the sync check does not read an open hold fill
++Keys vt-t640 a25 / af: pre12 FAIL, pre13 PASS. The TV+M desync itself (part 2) is left to T-643 (2.4.0); untested
++edges are T-642.
++
++**Not in pre13: T-511** (a small back step of the audio label carried instead of trimmed). Built for pre13, it failed
++the full gate: on an HLS segment join the source re-stamps sound and pictures together (-8 / -8 / +15 ms every 6 s);
++the pictures follow their labels, the carry kept the sound on its old place, lip sync up to 72 ms off
++(prod-t512/hlsjoin, hlsjoin_drop). Reverted (owner 2026-12-21); it returns with T-643 in 2.4.0. WildTV keeps the
++2.3.0-pre12 behaviour (an 8 ms trim at each join, lip sync correct; key vt-t511/wildtv KNOWN FAIL).
 +
 +## 2.3.0-pre12 — 2.3.0-pre11 + the regulator paces a source whose PCR wanders against its pictures by the pictures' clock (T-630) + a big video step closes on the evidence rule (T-636)
 +
@@ -7418,10 +7463,10 @@ index 0000000000..d81eb01b64
 +via the banner / `-version`.
 diff --git a/fftools/ptvencoder.c b/fftools/ptvencoder.c
 new file mode 100644
-index 0000000000..0dc7a9bc52
+index 0000000000..6094dbeade
 --- /dev/null
 +++ b/fftools/ptvencoder.c
-@@ -0,0 +1,8272 @@
+@@ -0,0 +1,8273 @@
 +/*
 + * ptvencoder — purpose-built live MPEG-TS re-encoder on a house-clock timing engine.
 + * Architecture & design: analysis/ptvencoder-functional-spec.md
@@ -7471,7 +7516,7 @@ index 0000000000..0dc7a9bc52
 +const char program_name[] = "ptvencoder";
 +const int  program_birth_year = 2026;
 +
-+#define PTVENCODER_VERSION "2.3.0-pre12"   /* bump per release; notes go in ptvencoder-changelog.md */
++#define PTVENCODER_VERSION "2.3.0-pre14"   /* bump per release; notes go in ptvencoder-changelog.md */
 +#define PTV_FRAME_QDEPTH 48    /* decode->output jitter buffer (frames); holds the pre-roll cushion */
 +int     g_diag;
 +/* multiview coarse re-anchor: clear a slot's accumulated dup skew when it returns from a
@@ -8177,6 +8222,7 @@ index 0000000000..0dc7a9bc52
 +_Atomic int64_t g_src_rejoin_wall;
 +_Atomic int64_t g_src_fresh_wc;          /* 2.0.0-pre6: wall us of the master's last FRESH frame */
 +_Atomic int64_t g_afill_us[PTV_MAX_AUDIO];   /* 2.0.0-pre8: afill= */
++_Atomic int g_ahold_on[PTV_MAX_AUDIO];       /* 2.3 T-640: the track's hold fill is open (nothing real since) */
 +_Atomic int     g_rj_cls_seq, g_rj_cls;      /* 2.0.0-pre8.1 */
 +_Atomic int64_t g_src_jump_wc;
 +_Atomic int64_t g_cfill_us[PTV_MAX_PASS];
@@ -15696,10 +15742,10 @@ index 0000000000..0dc7a9bc52
 +}
 diff --git a/fftools/ptvencoder.h b/fftools/ptvencoder.h
 new file mode 100644
-index 0000000000..4ebdcf9f17
+index 0000000000..5b89769f8e
 --- /dev/null
 +++ b/fftools/ptvencoder.h
-@@ -0,0 +1,2350 @@
+@@ -0,0 +1,2362 @@
 +#ifndef FFTOOLS_PTVENCODER_H
 +#define FFTOOLS_PTVENCODER_H
 +
@@ -16186,7 +16232,7 @@ index 0000000000..4ebdcf9f17
 +    int64_t         tick_dur_us;        /* master video tick (us) */
 +    int             base_sp;            /* adaptive tier: BASE frame_q target (ticks) */
 +    int             raised_sp;          /* adaptive tier: RAISED frame_q target (ticks) */
-+    int             cur_sp;             /* adaptive tier: current target (escalate-owned) */
++    _Atomic int     cur_sp;             /* adaptive tier: current target (escalate-owned; T-664: read by the demux and audio threads too) */
 +    int64_t         bank_advise_us;     /* v0.9.14: rate-limit for the at-ceiling advisory */
 +    pthread_mutex_t lock;               /* cold path: events are seconds-to-hours apart */
 +} CushionRt;
@@ -16266,6 +16312,7 @@ index 0000000000..4ebdcf9f17
 + * 0.04s blank-gap median that the wire does not show (reader-independent: max 3.24s, unchanged
 + * by this rule). Read the page addresses off the wire, or use CCExtractor. */
 +#define PTV_CC_MIN_DISPLAY_US 1200000
++#define PTV_DLV_HOLD_S 60                       /* 2.3 T-583: seconds of audio-ahead the gate FIFO holds (labels as sent) */
 +#define PTV_CC_QUIET_US        60000000  /* captions absent this long while A53 keeps arriving
 +                                          * => one [PTV-CC] QUIET line (and one on recovery) */
 +
@@ -16775,6 +16822,7 @@ index 0000000000..4ebdcf9f17
 +    int64_t          fg_swr_delay_max_ms;          /* running peak of swr_get_delay for observability */
 +    AVFilterGraph   *afg;                         /* -af present: abuffer -> chain -> abuffersink */
 +    AVFilterContext *afsrc, *afsink;
++    int64_t          fg_end_us;             /* T-665: where the last sound that went into this graph ends (door label); NOPTS = new graph */
 +    int              use_fg;
 +    /* Audio input-format reconfig (ported from legacy 0003 fftools/ffmpeg_filter.c). The -af graph /
 +     * swr is built once for the source's initial params; if the source then changes channel layout /
@@ -16863,6 +16911,7 @@ index 0000000000..4ebdcf9f17
 +     * sample insert/drop (click risk), invisibly. Track the expected next input pts and log
 +     * (rate-limited) when the actual deviates. */
 +    int64_t          acomp_exp_us;                    /* expected next graph-input pts (us); NOPTS until first frame */
++    int              cv_hold_end;                     /* T-640: a hold close decided before the converter (fed through it) */
 +    int64_t          acomp_cnt;                       /* input pts steps >25ms seen (hard-comp proxy count) */
 +    int64_t          acomp_log_us;                    /* log rate limit: last [PTV-ACOMP] line (wall) */
 +    /* v0.9.16.x lip-sync instrumentation (PTV_DIAG): where do audio label steps get eaten?
@@ -16955,6 +17004,7 @@ index 0000000000..4ebdcf9f17
 +#define PTV_AFMT_QMAX 8
 +    AVFrame         *afmt_q[PTV_AFMT_QMAX];           /* 2.0.0-pre9.6: frames confirming a format change, held for the rebuild */
 +    int              afmt_qn;
++    int64_t          afmt_qd[PTV_AFMT_QMAX];           /* 2.3.0-pre13 T-637: each held frame's ring D (NOPTS: none) */
 +    int              afmt_draining;                    /* 2.0.0-pre9.6: the old graph is being drained before a rebuild */
 +    int64_t          afmt_drop_us;                     /* its withheld partial tail (µs) */
 +    int64_t          afmt_drain_end_us;                /* door-domain content end the drain is cut at (µs) */
@@ -17028,6 +17078,13 @@ index 0000000000..4ebdcf9f17
 +    AVFrame         *hring[PTV_HRING];
 +    int              hring_h, hring_n;
 +    int64_t          hring_us;
++    /* 2.3.0-pre13 T-637: each kept frame's D at its read (the map moves in the hold: the video's resync); the flush
++     * places a kept frame by it, as an unheld read would have (hring_dset while that frame passes the door) */
++    int64_t          hring_d[PTV_HRING];
++    int64_t          hring_dcur;
++    int              hring_dset;
++    int64_t          door_far;                 /* 2.3.0 T-664: the frame at the door lies this far ahead of the house (us) and no D covers it; 0 = no */
++    int64_t          door_far_wc;              /* ... last log, wall */
 +    int              nbs_feeding;                     /* inside nbs_fill_quantum's feed loop */
 +    int              nbs_fills;                       /* quanta synthesized this run (observability) */
 +    /* 2.0.0-pre6 (T-056 §5.1/§5.2): silence while input 0 holds, at door positions that follow where the video is
@@ -17764,6 +17821,7 @@ index 0000000000..4ebdcf9f17
 +/* 2.0.0-pre8 (T-056 §5.1): the stats line's afill= — current silence-fill run per transcoded track (hold or NBS fill)
 + * and per copied AC-3/E-AC-3 stream (us; 0 = not filling) */
 +extern _Atomic int64_t g_afill_us[PTV_MAX_AUDIO];
++extern _Atomic int g_ahold_on[PTV_MAX_AUDIO];
 +extern _Atomic int     g_rj_cls_seq, g_rj_cls;   /* 2.0.0-pre8.1: rejoin classified (seq++), class 1 BURST 2 LIVE LOSS 3 NEW DOMAIN */
 +extern _Atomic int64_t g_src_jump_wc;            /* 2.0.0-pre8.1: wall us the master last showed a fresh frame whose content
 +                                                  * jumped > 0.5 s from the previous fresh one (stored after house_skew) */
@@ -18052,10 +18110,10 @@ index 0000000000..4ebdcf9f17
 +#endif /* FFTOOLS_PTVENCODER_H */
 diff --git a/fftools/ptvencoder_audio.c b/fftools/ptvencoder_audio.c
 new file mode 100644
-index 0000000000..d1a920d345
+index 0000000000..67565ba0ed
 --- /dev/null
 +++ b/fftools/ptvencoder_audio.c
-@@ -0,0 +1,4347 @@
+@@ -0,0 +1,4493 @@
 +#include <stdio.h>
 +#include <stdlib.h>
 +#include <string.h>
@@ -18978,7 +19036,8 @@ index 0000000000..d1a920d345
 +    if (a->glue_events != s->glue_snap)   { s->glue_snap = a->glue_events;     why = "label step at the door"; }
 +    if (a->afmt_rebuilds != s->afmt_snap) { s->afmt_snap = a->afmt_rebuilds;   why = "audio format switch"; }
 +    if (a->dec_reopens != s->reopen_snap) { s->reopen_snap = a->dec_reopens;   why = "decoder reopen"; }
-+    b = a->nbs_fill_active;                                    /* the track's silence fill (absent, muted T-480) */
++    b = a->nbs_fill_active || a->hold_fill_us;                 /* the track's silence fill (absent, muted T-480); T-640: */
++                                                               /* the hold fill too (it runs on after the source is back) */
 +    if (s->fill_snap && !b)
 +        why = "silence fill ended";
 +    s->fill_snap = b;
@@ -19011,7 +19070,7 @@ index 0000000000..d1a920d345
 +            s->hs_wc = now;
 +        s->hs_last = hs;
 +    }
-+    if (a->nbs_fill_active)
++    if (a->nbs_fill_active || a->hold_fill_us)                 /* T-640: the hold fill's silence is no reading either */
 +        return "the track is filled with silence";
 +    if (a->multiview ? s->slate_snap : ptv_src_holding())
 +        return a->multiview ? "the slot is slated" : "the source is held";
@@ -20167,6 +20226,36 @@ index 0000000000..d1a920d345
 +    return a->vph_us;
 +}
 +
++/* 2.3.0 T-664: the door's upper bound, the counterpart of its lower one (what lies behind the front is trimmed): sound is
++ * never placed further ahead of the house than the clock lets a picture run ("resync: picture far ahead of the house").
++ * A source back on a clock hours ahead: the picture's resync writes the new D from the first picture's label, but a frame
++ * read before that write (T-637 keeps the D of its read), or labelled a few ms before that picture, still found the old D:
++ * placed 9091 s ahead, aresample padded it with silence until its buffer was full (46 min) and the track stayed dark after
++ * the source was back (cow-1 FaithNFreedom_TV 2026-12-21, glo-1 Nilo_Filmes 10:46-11:32). Such a frame takes the newest D
++ * if that puts it within the bound. If no D does, no program decision covers it yet: above the audio lead the delivery
++ * gate can hold it is not played (door_far, the fill goes on); below that it is a lead the source labels, as sent. */
++static void door_ahead(AudioState *a, int64_t lab)
++{
++    int64_t pos = atomic_load_explicit(&g_house_out_us, memory_order_relaxed), h0, lead, x, dn;
++    a->door_far = 0;
++    if (a->nbs_feeding || pos <= 0 || !a->h0 || !a->h0_lock)
++        return;
++    pthread_mutex_lock(a->h0_lock); h0 = *a->h0; pthread_mutex_unlock(a->h0_lock);
++    if (h0 == AV_NOPTS_VALUE)
++        return;
++    lead = FFMAX3(atomic_load_explicit(&g_rj_prime_us, memory_order_relaxed),
++                  atomic_load_explicit(&g_bank_us, memory_order_relaxed),
++                  (int64_t)g_curt.cur_sp * atomic_load_explicit(&g_house_tick_us, memory_order_relaxed)) + 2000000;
++    x = lab + (g_aglue_ms > 0 ? a->glue_off_us : 0) - h0 - pos;      /* ahead of the house, D not counted */
++    if (x + a->hsg_hs <= lead)
++        return;
++    dn = ptv_pmap_us(AV_NOPTS_VALUE);
++    if (llabs(x + dn) <= lead)
++        a->hsg_hs = dn;
++    else if (x + a->hsg_hs > lead + PTV_DLV_HOLD_S * 1000000LL)
++        a->door_far = x + a->hsg_hs;
++}
++
 +/* 2.0.0 T-321: the house_skew a real frame meets at the graph door. A short source gap (no hold) ends at the door
 + * before it ends on air: the returning audio arrives while the video still repeats frames through the gap, so
 + * house_skew carries that dup run (2 s flaps: +600 ms); ~1.6 s later the video shows the post-gap content, house_skew
@@ -20183,7 +20272,8 @@ index 0000000000..d1a920d345
 +    /* 2.3 v2: the program delay of this frame's own label (lab = its raw label, us). D moves only at a program
 +     * decision, so there is nothing to keep over a short gap and nothing to freeze in a video-only hold */
 +    if (pm_on(a)) {
-+        a->hsg_hs = ptv_pmap_us(lab);
++        a->hsg_hs = a->hring_dset ? a->hring_dcur : ptv_pmap_us(lab);   /* T-637: a kept frame keeps its read's D */
++        door_ahead(a, lab);
 +        return a->hsg_hs;
 +    }
 +    if (frame->best_effort_timestamp != AV_NOPTS_VALUE)
@@ -20234,8 +20324,10 @@ index 0000000000..d1a920d345
 +{
 +    if (a->afmt_qn < PTV_AFMT_QMAX) {
 +        AVFrame *c = av_frame_clone(frame);
-+        if (c)
++        if (c) {
++            a->afmt_qd[a->afmt_qn] = a->hring_dset ? a->hring_dcur : AV_NOPTS_VALUE;   /* T-637: replayed with it */
 +            a->afmt_q[a->afmt_qn++] = c;
++        }
 +    }
 +}
 +
@@ -20280,6 +20372,7 @@ index 0000000000..d1a920d345
 +
 +static int audio_feed(AudioState *a, AVFrame *frame);
 +static void nbs_fill_quantum(AudioState *a);
++static void hold_fill_quantum(AudioState *a);
 +
 +static void nbs_release(AudioState *a)
 +{
@@ -20347,6 +20440,55 @@ index 0000000000..d1a920d345
 +
 +static int audio_feed(AudioState *a, AVFrame *frame);
 +
++/* 2.3.0 T-665: the silence of a long forward step is fed here, not left to aresample. It pads the whole step into its own
++ * buffer, but gives it out only as more frames come in (measured: 1 s with the frame that stepped, 1 s and 2.6 s with the
++ * two after it). One frame placed 4.6 s ahead just before the program's D stepped back, the frames after it dropped behind
++ * the door: 3.5 s of silence stayed in the buffer, nothing was sent for 2.7 s (rich2997long-t389/sync_storm_2 at 78 s) */
++#define PTV_BRIDGE_US     500000                          /* shorter: aresample gives it out with the frame itself */
++#define PTV_BRIDGE_MAX_US (1000000LL * PTV_DLV_HOLD_S)    /* longer: left to aresample as before (what the delivery gate holds) */
++static int gap_bridge(AudioState *a, const AVFrame *like, int64_t from, int64_t to)
++{
++    int64_t left = av_rescale(to - from, like->sample_rate, 1000000), done = 0;
++    int ret = 0;
++    while (left > 0 && ret >= 0) {
++        AVFrame *s = av_frame_alloc();
++        if (!s)
++            return AVERROR(ENOMEM);
++        s->nb_samples  = FFMIN(left, 1024);
++        s->format      = like->format;
++        s->sample_rate = like->sample_rate;
++        s->pts         = av_rescale_q(from + av_rescale(done, 1000000, like->sample_rate), AV_TIME_BASE_Q, a->ist_tb);
++        if ((ret = av_channel_layout_copy(&s->ch_layout, &like->ch_layout)) >= 0 &&
++            (ret = av_frame_get_buffer(s, 0)) >= 0) {
++            av_samples_set_silence(s->extended_data, 0, s->nb_samples, s->ch_layout.nb_channels, s->format);
++            done += s->nb_samples;
++            left -= s->nb_samples;
++            if (g_diag)
++                a->dbg_in_samp += s->nb_samples;
++            if ((ret = av_buffersrc_add_frame(a->afsrc, s)) >= 0) {
++                a->fg_end_us = from + av_rescale(done, 1000000, like->sample_rate);
++                ret = audio_drain_fg(a);
++            }
++        }
++        av_frame_free(&s);
++    }
++    return ret;
++}
++
++/* T-637: feed one frame with its own ring D (NOPTS: none — a synthesized frame, or a frame read outside a hold); the
++ * outer frame's D is restored after (the feeds nest: a held frame's replay, the silence a frame's pass synthesizes) */
++static int feed_with_d(AudioState *a, AVFrame *frame, int64_t d)
++{
++    int set = a->hring_dset, ret;
++    int64_t cur = a->hring_dcur;
++    a->hring_dset = d != AV_NOPTS_VALUE;
++    a->hring_dcur = d;
++    ret = audio_feed(a, frame);
++    a->hring_dset = set;
++    a->hring_dcur = cur;
++    return ret;
++}
++
 +static void hring_clear(AudioState *a)
 +{
 +    while (a->hring_n > 0) {
@@ -20375,6 +20517,8 @@ index 0000000000..d1a920d345
 +        a->hring_n--;
 +    }
 +    a->hring[(a->hring_h + a->hring_n) % PTV_HRING] = c;
++    a->hring_d[(a->hring_h + a->hring_n) % PTV_HRING] = c->pts != AV_NOPTS_VALUE ?
++        ptv_pmap_us(av_rescale_q(c->pts, a->ist_tb, AV_TIME_BASE_Q)) : AV_NOPTS_VALUE;   /* T-637: D at its read */
 +    a->hring_n++;
 +    a->hring_us += hring_dur(c);
 +}
@@ -20383,10 +20527,12 @@ index 0000000000..d1a920d345
 +static void hring_flush(AudioState *a)
 +{
 +    AVFrame *f[PTV_HRING];
++    int64_t d[PTV_HRING];
 +    int i, n = a->hring_n;
 +    int64_t us = a->hring_us;
 +    for (i = 0; i < n; i++) {                       /* emptied first: each frame below passes this check again */
 +        f[i] = a->hring[(a->hring_h + i) % PTV_HRING];
++        d[i] = a->hring_d[(a->hring_h + i) % PTV_HRING];
 +        a->hring[(a->hring_h + i) % PTV_HRING] = NULL;
 +    }
 +    a->hring_h = a->hring_n = 0;
@@ -20394,7 +20540,7 @@ index 0000000000..d1a920d345
 +    av_log(NULL, AV_LOG_INFO, "[PTV-SRC] a%d(in%d) the source is back: the last %.1f s of its sound from the hold "
 +           "(%d frames) fed first\n", a->dbg_k, a->dbg_in, us / 1e6, n);
 +    for (i = 0; i < n; i++) {
-+        audio_feed(a, f[i]);
++        feed_with_d(a, f[i], d[i]);                 /* T-637: placed by its D at read, not the map's D now */
 +        av_frame_free(&f[i]);
 +    }
 +}
@@ -20402,7 +20548,13 @@ index 0000000000..d1a920d345
 +static int audio_feed(AudioState *a, AVFrame *frame)
 +{
 +    uint8_t **out = NULL;
++    int64_t fg_end = AV_NOPTS_VALUE;               /* T-665: this frame's end at the graph's input */
 +    int out_max, got, ret = 0;
++    int hold_end = 0;                              /* T-640 */
++    if (a->cv_feeding && !a->hold_feeding && !a->nbs_feeding) {
++        hold_end = a->cv_hold_end;                 /* a converted real frame: its source frame's decision, taken once */
++        a->cv_hold_end = 0;                        /* (a fill fed inside this pass must not inherit it) */
++    }
 +    a->gs_ok = 0;                                  /* T-478: no snapshot for this frame yet */
 +    if (a->cv_feeding)
 +        goto graph_in;                             /* a converted frame: vetted by its source frame's pass */
@@ -20424,15 +20576,8 @@ index 0000000000..d1a920d345
 +        if (!a->vo_last_wc || now - a->vo_last_wc > 500000)
 +            a->vo_run_wc0 = now;                    /* the current run of real frames (a pause > 0.5 s starts a new one) */
 +        a->vo_last_wc = now;
-+        if (a->hold_fill_us && ptv_src_holding() && vonly_outage(now) && now - a->vo_run_wc0 >= 1000000) {
-+            av_log(NULL, AV_LOG_WARNING, "[PTV-SRC] a%d(in%d) the sound is back in a video-only hold — the fill ends "
-+                   "after %.1f s, real frames continue\n", a->dbg_k, a->dbg_in, a->hold_fill_us / 1e6);
-+            a->hold_fill_us  = 0;
-+            a->hold_fresh_wc = 0;
-+            a->hfe_wc        = now;
-+            if (a->dbg_k >= 0 && a->dbg_k < PTV_MAX_AUDIO)
-+                atomic_store_explicit(&g_afill_us[a->dbg_k], 0, memory_order_relaxed);
-+        }
++        if (a->hold_fill_us && ptv_src_holding() && vonly_outage(now) && now - a->vo_run_wc0 >= 1000000)
++            hold_end = 2;   /* T-640: the fill ends once this sound has passed the door (closed below, logged there) */
 +    }
 +    /* 2.3 v2 (T-083 / T-315 restored, without the rejoin buffer): while the source still HOLDS and has not come back as
 +     * a burst, the hold fill owns the track. A real frame is a fragment that survived the damage and the track's own
@@ -20440,7 +20585,7 @@ index 0000000000..d1a920d345
 +     * covers their time). Fed, the door trimmed them whole and the PID went dark (std-info/sync_loss_500: the nbs fill
 +     * engaged 61 s into a hold, 13.7 s behind the door, the audio PID dark 3.3-4.3 s; vt-ap-ownp/sync_vfirst_8 2.8 s).
 +     * A video-only hold whose sound is steadily back ends the hold fill (above): its sound is fed from then on */
-+    if (pm_on(a) && !a->hold_feeding && a->hold_fill_us && ptv_src_holding() &&
++    if (pm_on(a) && !a->hold_feeding && a->hold_fill_us && ptv_src_holding() && hold_end != 2 &&
 +        !ptv_rj_burst_since(a->hold_cls_seq0)) {
 +        if (!a->hold_drop_n++)
 +            av_log(NULL, AV_LOG_INFO, "[PTV-SRC] a%d(in%d) %s during the hold %s not fed — the hold fill covers the "
@@ -20472,8 +20617,12 @@ index 0000000000..d1a920d345
 +                    av_channel_layout_uninit(&a->afmt_pending_chl);
 +                    a->afmt_pending_rate = 0; a->afmt_pending_fmt = AV_SAMPLE_FMT_NONE;
 +                }
-+                if (a->cv_swr)
-+                    return cv_feed(a, frame);
++                if (a->cv_swr) {
++                    a->cv_hold_end = hold_end;     /* T-640: closed once the converted sound has passed the door */
++                    ret = cv_feed(a, frame);
++                    a->cv_hold_end = 0;
++                    return ret;
++                }
 +                goto graph_in;
 +            }
 +            same_pending = a->afmt_stable && fmt_is(frame, a->afmt_pending_rate, a->afmt_pending_fmt, &a->afmt_pending_chl);
@@ -20495,6 +20644,7 @@ index 0000000000..d1a920d345
 +                char ochl[64], nchl[64], gchl[64];
 +                int qi, qn = a->afmt_qn, qret = 0;
 +                AVFrame *q[PTV_AFMT_QMAX];
++                int64_t qd[PTV_AFMT_QMAX];
 +                if (a->cv_rate > 0)
 +                    av_channel_layout_describe(&a->cv_chl, ochl, sizeof ochl);
 +                else
@@ -20513,6 +20663,7 @@ index 0000000000..d1a920d345
 +                av_channel_layout_uninit(&a->afmt_pending_chl);
 +                a->afmt_pending_rate = 0; a->afmt_pending_fmt = AV_SAMPLE_FMT_NONE;
 +                memcpy(q, a->afmt_q, qn * sizeof(*q));
++                memcpy(qd, a->afmt_qd, qn * sizeof(*qd));
 +                a->afmt_qn = 0;
 +                if (ptv_cv_setup(a, frame->sample_rate, frame->format, &frame->ch_layout) < 0) {
 +                    av_log(NULL, AV_LOG_ERROR, "[PTV-AFMT] a%d(in%d) converter for the new format failed — frames "
@@ -20564,7 +20715,7 @@ index 0000000000..d1a920d345
 +                }
 +                for (qi = 0; qi < qn; qi++) {
 +                    if (qret >= 0)
-+                        qret = audio_feed(a, q[qi]);
++                        qret = feed_with_d(a, q[qi], qd[qi]);
 +                    av_frame_free(&q[qi]);
 +                }
 +                return qret < 0 ? qret : audio_feed(a, frame);
@@ -20760,7 +20911,9 @@ index 0000000000..d1a920d345
 +            if (a->afmt_qn) {
 +                int qi, qn = a->afmt_qn, qret = 0;
 +                AVFrame *q[PTV_AFMT_QMAX];
++                int64_t qd[PTV_AFMT_QMAX];
 +                memcpy(q, a->afmt_q, qn * sizeof(*q));
++                memcpy(qd, a->afmt_qd, qn * sizeof(*qd));
 +                a->afmt_qn = 0;
 +                /* a source gap AT the switch (audio_format_switch: 0.15 s of missing audio at the splice) is real missing
 +                 * content, but the rebuilt graph has no history for aresample to pad it from: fill it with silence on the
@@ -20785,7 +20938,7 @@ index 0000000000..d1a920d345
 +                            if (av_frame_get_buffer(z, 0) >= 0) {
 +                                av_samples_set_silence(z->extended_data, 0, n, z->ch_layout.nb_channels, z->format);
 +                                z->pts = z->best_effort_timestamp = av_rescale_q(at, AV_TIME_BASE_Q, a->ist_tb);
-+                                qret = audio_feed(a, z);
++                                qret = feed_with_d(a, z, AV_NOPTS_VALUE);   /* T-637: synthesized, no ring D */
 +                            }
 +                            av_frame_free(&z);
 +                            at   += av_rescale(n, 1000000, q[0]->sample_rate);
@@ -20795,7 +20948,7 @@ index 0000000000..d1a920d345
 +                }
 +                for (qi = 0; qi < qn; qi++) {
 +                    if (qret >= 0)
-+                        qret = audio_feed(a, q[qi]);
++                        qret = feed_with_d(a, q[qi], qd[qi]);
 +                    av_frame_free(&q[qi]);
 +                }
 +                if (qret < 0)
@@ -20947,16 +21100,8 @@ index 0000000000..d1a920d345
 +                atomic_load_explicit(&g_src_fresh_wc, memory_order_relaxed) >= a->hold_fill_wc0) {
 +                if (!a->hold_fresh_wc)
 +                    a->hold_fresh_wc = now_wc;
-+                else if (now_wc - a->hold_fresh_wc > 2000000) {
-+                    if (a->hold_fill_us >= 3000000)
-+                        av_log(NULL, AV_LOG_WARNING, "[PTV-SRC] a%d(in%d) hold fill ended: %.1f s of silence\n",
-+                               a->dbg_k, a->dbg_in, a->hold_fill_us / 1e6);
-+                    a->hold_fill_us  = 0;
-+                    a->hold_fresh_wc = 0;
-+                    a->hfe_wc        = now_wc;   /* T-478 */
-+                    if (a->dbg_k >= 0 && a->dbg_k < PTV_MAX_AUDIO)
-+                        atomic_store_explicit(&g_afill_us[a->dbg_k], 0, memory_order_relaxed);
-+                }
++                else if (now_wc - a->hold_fresh_wc > 2000000)
++                    hold_end = hold_end ? hold_end : 1;   /* T-640: closed below, once this frame has passed the door */
 +            }
 +            /* 2.2.2 T-505: a REAL frame only. The track's own silence fill (nbs) took the snapshot too: when house_skew
 +             * stepped back under it (the video back on its content after a run of repeats: +240 ms -> 0) its frames fell
@@ -20983,6 +21128,20 @@ index 0000000000..d1a920d345
 +            if (g_vphase && !a->multiview)          /* 2.2.2 T-499: + the shown picture's sub-frame phase */
 +                sk += vph_door(a, frame);
 +            if (sk) frame->pts += av_rescale_q(sk, AV_TIME_BASE_Q, a->ist_tb);
++            if (a->door_far) {                  /* T-664: no program decision covers this frame: silence until one does */
++                int64_t fw = av_gettime_relative();
++                if (!a->door_far_wc || fw - a->door_far_wc > 60000000) {
++                    a->door_far_wc = fw;
++                    av_log(NULL, AV_LOG_WARNING, "[PTV-ADISC] a%d(in%d) sound labelled far ahead of the house (%.1f s) — "
++                           "not played, silence until the program map covers it\n", a->dbg_k, a->dbg_in, a->door_far / 1e6);
++                }
++                a->door_far = 0;
++                if (a->gs_ok) {                 /* T-478: not played — not the track's last arrival */
++                    a->glue_raw_last_us = a->gs_raw; a->glue_raw_dur_us = a->gs_dur; a->glue_wall_last_us = a->gs_wall;
++                }
++                nbs_fill_quantum(a);
++                return 0;
++            }
 +        }
 +        /* 1.0.1-pre14 steer bus (§5 rule 1): the corrector's cumulative trim, injected at the
 +         * SAME single graph-door site as glue_off/house_skew — aresample=async
@@ -21121,6 +21280,25 @@ index 0000000000..d1a920d345
 +                a->bk_trim_us = 0;
 +            }
 +        }
++        /* 2.3 T-640: the hold fill closes only when real sound has passed the door. Closed while the returning frames
++         * were still trimmed whole behind it, the hold's door stamping stopped, the track's own fill started again from
++         * the pre-loss label (behind the door: trimmed too) and the audio PID went dark */
++        if (hold_end && a->hold_fill_us) {
++            int64_t now_he = av_gettime_relative();
++            if (hold_end == 2)
++                av_log(NULL, AV_LOG_WARNING, "[PTV-SRC] a%d(in%d) the sound is back in a video-only hold — the fill ends "
++                       "after %.1f s, real frames continue\n", a->dbg_k, a->dbg_in, a->hold_fill_us / 1e6);
++            else if (a->hold_fill_us >= 3000000)
++                av_log(NULL, AV_LOG_WARNING, "[PTV-SRC] a%d(in%d) hold fill ended: %.1f s of silence\n",
++                       a->dbg_k, a->dbg_in, a->hold_fill_us / 1e6);
++            a->hold_fill_us  = 0;
++            a->hold_fresh_wc = 0;
++            a->hfe_wc        = now_he;   /* T-478 */
++            if (a->dbg_k >= 0 && a->dbg_k < PTV_MAX_AUDIO) {
++                atomic_store_explicit(&g_ahold_on[a->dbg_k], 0, memory_order_relaxed);
++                atomic_store_explicit(&g_afill_us[a->dbg_k], 0, memory_order_relaxed);
++            }
++        }
 +        /* 1.0.1-pre3 [PTV-ACOMP] — swr hard-compensation proxy (always-on, log rate-limited to
 +         * ~1/10s per track). aresample=async realizes a graph-input pts step beyond
 +         * min_hard_comp (~30ms in the production chain) as an INSTANTANEOUS sample insert/drop
@@ -21130,18 +21308,26 @@ index 0000000000..d1a920d345
 +         * a house_skew or LAYERA step that reaches swr counts, by design). */
 +        if (frame->pts != AV_NOPTS_VALUE) {
 +            int64_t inus = av_rescale_q(frame->pts, a->ist_tb, AV_TIME_BASE_Q);
-+            if (a->acomp_exp_us != AV_NOPTS_VALUE && llabs(inus - a->acomp_exp_us) > 25000) {
++            /* T-665: against the graph's own end — acomp_exp_us is cleared at every deliberate step, the graph goes on */
++            int64_t gap0 = a->fg_end_us;
++            int bridge;
++            fg_end = inus + (frame->sample_rate > 0 ? av_rescale(frame->nb_samples, 1000000, frame->sample_rate) : 0);
++            bridge = gap0 != AV_NOPTS_VALUE && inus - gap0 > PTV_BRIDGE_US && inus - gap0 <= PTV_BRIDGE_MAX_US;
++            if (bridge || (a->acomp_exp_us != AV_NOPTS_VALUE && llabs(inus - a->acomp_exp_us) > 25000)) {
 +                int64_t nowc = av_gettime_relative();
 +                a->acomp_cnt++;
 +                if (a->acomp_log_us == 0 || nowc - a->acomp_log_us >= 10000000) {
 +                    a->acomp_log_us = nowc;
 +                    av_log(NULL, AV_LOG_WARNING,
-+                           "[PTV-ACOMP] a%d(in%d) input pts step %+"PRId64"ms — swr hard compensation likely (click risk) (total %"PRId64")\n",
-+                           a->dbg_k, a->dbg_in, (inus - a->acomp_exp_us) / 1000, a->acomp_cnt);
++                           "[PTV-ACOMP] a%d(in%d) input pts step %+"PRId64"ms — %s (total %"PRId64")\n",
++                           a->dbg_k, a->dbg_in, (inus - (bridge ? gap0 : a->acomp_exp_us)) / 1000, bridge ? "filled with silence" :
++                           "swr hard compensation likely (click risk)", a->acomp_cnt);
 +                }
 +            }
 +            a->acomp_exp_us = inus + (frame->sample_rate > 0 ?
 +                av_rescale(frame->nb_samples, 1000000, frame->sample_rate) : 0);
++            if (bridge && (ret = gap_bridge(a, frame, gap0, inus)) < 0)
++                return ret;
 +        }
 +        if (g_diag && frame->pts != AV_NOPTS_VALUE) {   /* [PTV-ASTEP] pre-graph label-step detector */
 +            int64_t inus = av_rescale_q(frame->pts, a->ist_tb, AV_TIME_BASE_Q);
@@ -21159,6 +21345,8 @@ index 0000000000..d1a920d345
 +        }
 +        if ((ret = av_buffersrc_add_frame(a->afsrc, frame)) < 0)
 +            return ret;
++        if (fg_end != AV_NOPTS_VALUE)
++            a->fg_end_us = fg_end;                 /* before the drain: a re-anchor in it does not move the graph */
 +        return audio_drain_fg(a);
 +    }
 +    if (!a->swr)                       /* v0.9.17.1: path dead (init failed, AFMT retry pending) — drop, never deref NULL */
@@ -21986,6 +22174,19 @@ index 0000000000..d1a920d345
 +    if (!g_glueclass || !a->pts_set || !a->use_fg ||
 +        a->glue_raw_last_us == AV_NOPTS_VALUE || a->fg_in_rate <= 0)
 +        return;
++    /* 2.3 T-640: a hold fill still open (no real frame since the source came back) moved the door past this track's
++     * last label: a fill stamped from that label lands behind the door and is trimmed whole — the audio PID went dark
++     * 12-15 s after a reopen whose audio the probe could not identify. The hold fill goes on instead (stamped at the
++     * door, following the picture on air). */
++    if (a->hold_fill_us && pm_on(a)) {
++        hold_fill_quantum(a);
++        a->nbs_fills++;
++        return;
++    }
++    if (!a->nbs_fill_active && a->hfe_wc &&   /* T-640: a sentinel queued before the hold ended — real frames flow */
++        av_gettime_relative() - a->hfe_wc < 5000000 &&
++        av_gettime_relative() - a->glue_wall_last_us < FFMAX(150000, 3 * a->glue_cad_us))
++        return;
 +    if (!a->nbs_fill_active) {
 +        a->nbs_fill_active = 1;
 +        a->nbs_last_wall_us = 0;
@@ -22048,7 +22249,7 @@ index 0000000000..d1a920d345
 +                                   s->ch_layout.nb_channels, s->format);
 +            s->pts = s->best_effort_timestamp =
 +                av_rescale_q(base + i * dur_us, AV_TIME_BASE_Q, a->ist_tb);
-+            ret = audio_feed(a, s);
++            ret = feed_with_d(a, s, AV_NOPTS_VALUE);   /* T-637: synthesized, no ring D */
 +        }
 +        av_frame_free(&s);
 +    }
@@ -22120,6 +22321,8 @@ index 0000000000..d1a920d345
 +        av_frame_free(&s);
 +    }
 +    a->hold_feeding = 0;
++    if (a->hold_fill_us && a->dbg_k >= 0 && a->dbg_k < PTV_MAX_AUDIO)   /* T-640: the demux keeps this track filling */
++        atomic_store_explicit(&g_ahold_on[a->dbg_k], 1, memory_order_relaxed);
 +    if (a->dbg_k >= 0 && a->dbg_k < PTV_MAX_AUDIO)   /* 2.0.0-pre8: afill= */
 +        atomic_store_explicit(&g_afill_us[a->dbg_k], a->hold_fill_us, memory_order_relaxed);
 +}
@@ -22343,6 +22546,7 @@ index 0000000000..d1a920d345
 +             tb.num, tb.den, a->fg_in_rate,
 +             av_get_sample_fmt_name(a->fg_in_fmt), chl);
 +    if ((ret = avfilter_graph_create_filter(&a->afsrc, bsrc, "in", args, NULL, a->afg)) < 0) goto end;
++    a->fg_end_us = AV_NOPTS_VALUE;
 +    if ((ret = avfilter_graph_create_filter(&a->afsink, bsink, "out", NULL, NULL, a->afg)) < 0) goto end;
 +
 +    av_channel_layout_describe(&a->out_chl, outchl, sizeof outchl);   /* -ac:a:N target layout */
@@ -25578,10 +25782,10 @@ index 0000000000..7cc3257e2c
 +
 diff --git a/fftools/ptvencoder_demux.c b/fftools/ptvencoder_demux.c
 new file mode 100644
-index 0000000000..6b9483dcd4
+index 0000000000..f48eba76fb
 --- /dev/null
 +++ b/fftools/ptvencoder_demux.c
-@@ -0,0 +1,4480 @@
+@@ -0,0 +1,4484 @@
 +#include <unistd.h>   /* _exit() — 2.0.0-pre5 reshaped-source exit, the pre26 wedge-free fatal path */
 +#include <stdio.h>
 +#include <stdlib.h>
@@ -29790,7 +29994,11 @@ index 0000000000..6b9483dcd4
 +                    }
 +                    /* 2.2.1 T-480: a track the timeline muted (its audio off the program clock) is silence from the
 +                     * first quantum — its packets arrive, they are not sent: no 1-2 s wait (the PID dark on the wire) */
++                    /* 2.3 T-640: a track still filling the hold (g_ahold_on: nothing real since) keeps filling: the
++                     * hold sentinel stops with the fresh picture, a 1-2 s wait here left the audio PID dark */
 +                    if (!d->a_arr_us[k] || (!ptv_tl_muted(d, d->astream[k]) &&
++                                            !(d->aglobal[k] >= 0 && d->aglobal[k] < PTV_MAX_AUDIO &&
++                                              atomic_load_explicit(&g_ahold_on[d->aglobal[k]], memory_order_relaxed)) &&
 +                                            nw - FFMAX(d->a_arr_us[k], d->v_flow_since_us) <
 +                                            (dw && nw - dw < 5000000 ? 1000000 : 2000000)) ||
 +                        nw - d->nbs_last_fill_us[k] < g_nbs_quantum_us)
@@ -30064,10 +30272,10 @@ index 0000000000..6b9483dcd4
 +
 diff --git a/fftools/ptvencoder_gate.c b/fftools/ptvencoder_gate.c
 new file mode 100644
-index 0000000000..120854d38d
+index 0000000000..aa7d02670c
 --- /dev/null
 +++ b/fftools/ptvencoder_gate.c
-@@ -0,0 +1,1141 @@
+@@ -0,0 +1,1140 @@
 +#include <stdio.h>
 +#include <stdlib.h>
 +#include <string.h>
@@ -30124,7 +30332,6 @@ index 0000000000..120854d38d
 +                                                * so the old 2s default cap-saturated (dlvforced climbing); 3s lets the
 +                                                * precise DTS-match win (dlvforced→0) with margin, harmless on low-hold
 +                                                * channels (match wins well before 3s), still bounds a stuck encoder to 3s. */
-+#define PTV_DLV_HOLD_S 60                       /* 2.3 T-583: seconds of audio-ahead the gate FIFO holds (labels as sent) */
 +static int     g_delivery_maxq = 1024;        /* PTV_DELIVERY_MAXQ: hold-FIFO size backstop (total-stall back-pressure point).
 +                                               * v0.9.14.1: default 512->1024 and auto-sized for the AUTO-BANK ceiling like
 +                                               * the deep-preroll path sizes itself (Unique_TV: a 10s bank holds ~470 audio
@@ -32039,10 +32246,10 @@ index 0000000000..4a0614cfdc
 +#endif /* FFTOOLS_PTVENCODER_LANG_H */
 diff --git a/fftools/ptvencoder_legend.c b/fftools/ptvencoder_legend.c
 new file mode 100644
-index 0000000000..1ece91e661
+index 0000000000..aec6886f90
 --- /dev/null
 +++ b/fftools/ptvencoder_legend.c
-@@ -0,0 +1,930 @@
+@@ -0,0 +1,933 @@
 +#include <stdio.h>
 +#include <stdlib.h>
 +#include <string.h>
@@ -32523,11 +32730,14 @@ index 0000000000..1ece91e661
 +        "                 phase, previously silent/restart-only; PTV_NBS_FILL=1 additionally\n"
 +        "                 synthesizes dense silence while the phase lasts (labels stay valid,\n"
 +        "                 corrector held off, first real frame classified as a resume-anchor)\n"
++        "                 'sound labelled far ahead of the house (N s)': a source back on a clock far\n"
++        "                 ahead, no program delay covers the sound yet: silence until one does (1/min)\n"
 +        "  [PTV-ANCHOR]   (v0.9.16.3) birth A/V relationship: h0 (first video frame) + each\n"
 +        "                 audio track's first_audio-h0 offset and pre-anchor drop counts — a\n"
 +        "                 startup-structural lip-sync offset is visible HERE, not in drift\n"
 +        "  [PTV-ACOMP]    (1.0.1-pre3) graph-input audio pts step >25ms — aresample will hard-\n"
 +        "                 compensate (instantaneous sample insert/drop, click risk); rate-limited\n"
++        "                 'filled with silence': a step of 0.5..60 s ahead, its silence is sent at once;\n"
 +        "                 ~1/10s per track, total in the line; acomp= on the mosaic [PTV-AVSYNC] DIAG line\n"
 +        "  [PTV-AF]       (WARNING, start) -af/-filter:a on output N differs from output 0 and is IGNORED: the\n"
 +        "                 audio graph is built once per track from output 0 (-filter:a:N = per track)\n"
