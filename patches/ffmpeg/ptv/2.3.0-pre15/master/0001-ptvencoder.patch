@@ -105,16 +105,69 @@ index 3ffcedf1b8..26f4687d63 100644
      fftools/textformat/tf_compact.o   \
 diff --git a/fftools/ptvencoder-changelog.md b/fftools/ptvencoder-changelog.md
 new file mode 100644
-index 0000000000..49271157a2
+index 0000000000..98dd8c27ca
 --- /dev/null
 +++ b/fftools/ptvencoder-changelog.md
-@@ -0,0 +1,7332 @@
+@@ -0,0 +1,7385 @@
 +# ptvencoder version history
 +
 +Per-release notes, extracted verbatim from the `ptvencoder.c` header on 2026-07-03
 +(the in-code block had grown to ~190 comment lines). **Add new release notes HERE,**
 +keep only the current `PTVENCODER_VERSION` define in the source. This file is part of
 +the v2 `0001` patch (additive, travels with the source to the build box).
++
++## 2.3.0-pre15 — 2.3.0-pre14 + sound that comes late next to its pictures is played, not silenced (T-672, T-673)
++
++**T-672: silent with live pictures on a slow source.** The silence fill of a hold ran 200 ms behind the picture on air. On
++a source below real time whose sound is sent ~1.2 s behind its pictures, that is past sound still to come: every real frame
++then landed behind the fill and was dropped, and the fill never ended (glo-8 ForwardOps_TV 2026-12-23: 20 minutes silent).
++- the track measures how late its sound comes next to the pictures, and the fill stays that far behind (at most 4 s,
++  inside the 6 s an early picture may be held)
++- the silence a returning sound is padded with goes no further than the same limit
++Keys vt-t672 short / long / stall / flap. pre14: short + stall silent to the end; 2.2.7: the sound up to 480 ms late there.
++
++**T-673: silent for good on a source whose sound pauses and then comes in one piece.** After 9-15 s without sound the
++backlog arrives at once, a part of it missing. The step in its labels over the missing part was read as a clock change:
++MUTED, then the offset adopted, again at every hole (glo-8 Fe_TV: half the sound was on time, the output silent).
++- a delay only makes sound look further behind. The timeline keeps where a stream's sound lies when it is on time; a
++  forward step that ends no further ahead than that is late sound with a part lost: labels as sent, never MUTED
++  (`[PTV-TL] ... late sound`, `... not ahead of the pictures (late sound, a part of it lost), labels as sent`)
++- an offset adopted from late sound is dropped once the sound is on time by its own labels for 2 s (`audio on time by its
++  own labels, labels as sent`)
++Keys vt-t673 fetv (the real source; pre14 142 s of 190 silent, pre15 its own longest gap, 14 s), steps / back / dip (label
++steps on top), vt-t672 clock (a real clock change of late sound is still repaired).
++Known: a real change of the sound's clock within 30 s of a pause, on a source whose sound is always seconds behind its
++pictures, cannot be told from lost sound and goes out as sent. Sound more than 4 s late is not waited for during a fill.
++The `lipsync=` reading of the status line is wrong on a source below real time (T-674); the output is in sync.
++
++**T-678: closed captions lost rows, or all of their text, when built on FFmpeg newer than 2026-12-16** (2.3.0-pre10 to
++pre14 as built from upstream master; 2.2.7 as built on 2026-12-09 is not affected). FFmpeg reworked its EIA-608 decoder:
++- every row of a caption is now an event of its own, and the page showed only the last one: a caption of two rows lost
++  its first. The rows are put together again before anything reads them.
++- a picture without caption data now counts as lost data: 45 of them blank the captions, and only 15 good ones in a row
++  bring them back. At 59.94 fps every other picture has none, so the captions never came back. Only pairs that carry data
++  are given to the decoder.
++Key vt-t678 (kit t678key.sh): 367 finished rows of four sources, all as before the rework.
++
++## 2.3.0-pre14 — 2.3.0-pre13 + sound never enters further ahead of the house than a picture may (T-664)
++
++**T-664: no sound for up to 46 minutes after a source returned on a clock far ahead.** When the returning sound came
++before the new pictures, its frames were placed with the old program delay D, thousands of seconds in the future;
++aresample=async filled the gap with silence until its buffer was full (2796 s) and the track stayed silent long after the
++source was back (cow-1 FaithNFreedom_TV on pre13, 2026-12-21; glo-1 Nilo_Filmes on 2.2.x, 46 min). Three ways in: a frame
++kept in a hold carried the D of its read (T-637, pre13), a frame labelled a few ms before the first new picture found the
++older D, or the source first sent its old picture buffer while its sound was on the new clock.
++- one rule at the sound's door: a frame further ahead of the house than the clock lets a picture run takes the newest D if
++  that puts it within the bound; if no D does (beyond the bound + the 60 s lead the delivery gate can hold), it is not
++  played and the silence fill goes on: `[PTV-ADISC] ... sound labelled far ahead of the house (N s)`, at most once a minute
++- the cushion target is atomic: the demux and audio threads read it
++Keys vt-t664n (no pictures for 40 s after the sound; pre13 FAIL, 2.2.7 PASS) and vt-t664o (old pictures first; pre13 and
++2.2.7 FAIL): PASS, lip sync 0 ms.
++
++**T-665: no sound for 2-3 s on a source that keeps dropping out.** aresample=async pads a long forward step into its own
++buffer and gives the silence out only as more frames come in. One frame placed 4.6 s ahead just before the program's delay
++stepped back, the next ones dropped behind the door, and 3.5 s of silence stayed in the buffer. A step of 0.5 to 60 s is
++now filled with silent frames at the door (`[PTV-ACOMP] ... filled with silence`); shorter and longer ones as before.
 +
 +## 2.3.0-pre13 — 2.3.0-pre12 + sound kept in a hold keeps the D of its read (T-637) + no audio wire gap after a reopen with an unidentified audio (T-640 part 1)
 +
@@ -7443,10 +7496,10 @@ index 0000000000..49271157a2
 +via the banner / `-version`.
 diff --git a/fftools/ptvencoder.c b/fftools/ptvencoder.c
 new file mode 100644
-index 0000000000..3ef2fa4e33
+index 0000000000..875868fbd4
 --- /dev/null
 +++ b/fftools/ptvencoder.c
-@@ -0,0 +1,8273 @@
+@@ -0,0 +1,8423 @@
 +/*
 + * ptvencoder — purpose-built live MPEG-TS re-encoder on a house-clock timing engine.
 + * Architecture & design: analysis/ptvencoder-functional-spec.md
@@ -7496,7 +7549,7 @@ index 0000000000..3ef2fa4e33
 +const char program_name[] = "ptvencoder";
 +const int  program_birth_year = 2026;
 +
-+#define PTVENCODER_VERSION "2.3.0-pre13"   /* bump per release; notes go in ptvencoder-changelog.md */
++#define PTVENCODER_VERSION "2.3.0-pre15"   /* bump per release; notes go in ptvencoder-changelog.md */
 +#define PTV_FRAME_QDEPTH 48    /* decode->output jitter buffer (frames); holds the pre-roll cushion */
 +int     g_diag;
 +/* multiview coarse re-anchor: clear a slot's accumulated dup skew when it returns from a
@@ -8368,7 +8421,7 @@ index 0000000000..3ef2fa4e33
 +_Atomic int64_t g_cc_caps_in[PTV_MAX_INPUT], g_cc_a53_in[PTV_MAX_INPUT];
 +_Atomic int64_t g_cc_eskip;   /* distinct clears deferred by the minimum-display rule */
 +_Atomic int64_t g_cc_elate;   /* of those, the ones the encoder actually put on the wire */
-+_Atomic int64_t g_cc_mrect;   /* cc_dec subtitles carrying MORE THAN ONE rect (all processed) */
++_Atomic int64_t g_cc_mrect;   /* cc_dec subtitles carrying MORE THAN ONE screen (all processed) */
 +_Atomic int64_t g_cc_mux;     /* teletext pkts the mux backward-dts guard dropped (wire truth
 +                               * past the encoder: caps= counts what we handed the muxer, this
 +                               * counts what the muxer refused) */
@@ -9033,6 +9086,143 @@ index 0000000000..3ef2fa4e33
 +}
 +
 +static void cc_rows_free(CcRows *rows) { av_freep(&rows->buf); }
++
++/* ---- T-678: one caption screen from what cc_dec returns ----
++ *
++ * Until December 2026 cc_dec returned a caption screen as ONE event, its rows joined by "\N". Since then every row is an
++ * event of its own (the \N at its end says that another row follows), each starts with the default style, an indent is
++ * no-break spaces instead of an x position, and there is more markup (transparency, flashing). The tap reads a screen, so
++ * the rows are put together again, in the form the rest of this file and the teletext encoder know: one line, the indent
++ * common to the rows in \pos, the rest of it as \h, a colour or italics announced when it changes. */
++typedef struct CcStyle { int i, u; char c[12], bg[12]; } CcStyle;
++
++/* the bytes of the blank at p (a no-break space or a plain one), 0 when p is no blank */
++static int cc_blank(const char *p)
++{
++    return !strncmp(p, "\xc2\xa0", 2) ? 2 : *p == ' ';
++}
++
++/* One override block, p at its '{': the style it sets; anything else in it is dropped. Returns its length. */
++static int cc_style_read(CcStyle *st, const char *p)
++{
++    const char *close = strchr(p, '}');
++    if (!close)
++        return 0;
++    if      (!strncmp(p, "{\\i1", 4) || !strncmp(p, "{\\i0", 4)) st->i = p[3] == '1';
++    else if (!strncmp(p, "{\\u1", 4) || !strncmp(p, "{\\u0", 4)) st->u = p[3] == '1';
++    else if (!strncmp(p, "{\\c&H", 5))                          av_strlcpy(st->c,  p + 5, 7);
++    else if (!strncmp(p, "{\\3c&H", 6))                         av_strlcpy(st->bg, p + 6, 7);
++    return close + 1 - p;
++}
++
++static void cc_style_write(AVBPrint *bp, CcStyle *was, const CcStyle *st)
++{
++    if (was->i != st->i || was->u != st->u) {
++        if (was->u) av_bprintf(bp, "{\\u0}");
++        if (was->i) av_bprintf(bp, "{\\i0}");
++        if (st->u)  av_bprintf(bp, "{\\u1}");
++        if (st->i)  av_bprintf(bp, "{\\i1}");
++    }
++    if (strcmp(was->c, st->c))
++        av_bprintf(bp, "{\\c&H%s&}", st->c);
++    if (strcmp(was->bg, st->bg))
++        av_bprintf(bp, "{\\3c&H%s&}", st->bg);
++    *was = *st;
++}
++
++static int cc_ends_row(const char *ass)
++{
++    size_t n = strlen(ass);
++    return n >= 2 && !strcmp(ass + n - 2, "\\N");
++}
++
++/* The next caption screen of `sub`, from rect *ri on (moved past it); the caller frees it. NULL at the end, or without
++ * memory. An event of the older form (a whole screen) is returned as it is. */
++static char *cc_next_screen(const AVSubtitle *sub, unsigned *ri)
++{
++    static const CcStyle dflt = { 0, 0, "FFFFFF", "000000" };
++    CcStyle was = dflt;
++    unsigned first, last, k;
++    const char *txt;
++    AVBPrint bp;
++    char *out = NULL;
++    int tab = 0;
++
++    while (*ri < sub->num_rects && !sub->rects[*ri]->ass)
++        (*ri)++;
++    if (*ri >= sub->num_rects)
++        return NULL;
++    first = last = *ri;
++    while (last + 1 < sub->num_rects && sub->rects[last + 1]->ass && cc_ends_row(sub->rects[last]->ass))
++        last++;
++    *ri = last + 1;
++    for (k = first; k <= last; k++) {
++        const char *a = sub->rects[k]->ass, *nl = strstr(a, "\\N");
++        if (!cc_ass_text(a) || strstr(a, "\\h") || (nl && nl[2]))
++            return av_strdup(sub->rects[first]->ass);
++    }
++    /* the indent: the rule cc_dec had for it */
++    for (k = first; k <= last; k++) {
++        int x, y, j = 0, b;
++        txt = cc_row_strip_pos((char *)cc_ass_text(sub->rects[k]->ass), &x, &y);
++        for (;; txt += b)
++            if (*txt == '{' && txt[1] == '\\' && strchr(txt, '}'))
++                b = strchr(txt, '}') + 1 - txt;
++            else if ((b = cc_blank(txt)))
++                j++;
++            else
++                break;
++        if (!tab || j < tab)
++            tab = j;
++    }
++    txt = sub->rects[first]->ass;
++    av_bprint_init(&bp, 0, AV_BPRINT_SIZE_UNLIMITED);
++    av_bprintf(&bp, "%.*s", (int)(cc_ass_text(txt) - txt), txt);
++    for (k = first; k <= last; k++) {
++        CcStyle st = dflt;
++        int x, y, j = 0, seen = 0, b;
++        const char *q;
++        txt = cc_row_strip_pos((char *)cc_ass_text(sub->rects[k]->ass), &x, &y);
++        /* the part of the indent that goes into the position */
++        for (q = txt; j < tab; q += b)
++            if (*q == '{' && q[1] == '\\' && strchr(q, '}'))
++                b = cc_style_read(&st, q);
++            else if ((b = cc_blank(q)))
++                j++;
++            else
++                break;
++        if (x >= 0)
++            av_bprintf(&bp, "{\\an7}{\\pos(%d,%d)}", j ? (int)(384 * (0.1 + 0.0250 * j)) : x, y);
++        while (*q && strcmp(q, "\\N")) {
++            if (*q == '{' && q[1] == '\\' && strchr(q, '}')) {
++                q += cc_style_read(&st, q);
++                continue;
++            }
++            cc_style_write(&bp, &was, &st);
++            if ((b = cc_blank(q))) {
++                av_bprintf(&bp, seen ? " " : "\\h");
++                q += b;
++            } else if (*q == '\\' && (q[1] == '{' || q[1] == '}' || !strncmp(q + 1, "\xe2\x81\xa0", 3))) {
++                /* a brace or a backslash of the text itself: what the teletext encoder shows for it (no G0 has them),
++                 * so that it cannot be read as markup on the way */
++                av_bprint_chars(&bp, q[1] == '{' ? '(' : q[1] == '}' ? ')' : '/', 1);
++                q += q[1] == '{' || q[1] == '}' ? 2 : 4;
++                seen = 1;
++            } else {
++                av_bprint_chars(&bp, *q++, 1);
++                seen = 1;
++            }
++        }
++        if (k < last)
++            av_bprintf(&bp, "\\N");
++    }
++    if (!av_bprint_is_complete(&bp)) {
++        av_bprint_finalize(&bp, NULL);
++        return NULL;
++    }
++    av_bprint_finalize(&bp, &out);
++    return out;
++}
 +
 +/* ---- 2.0.0 T-023(b): pop-on row re-wrap ----
 + *
@@ -10200,24 +10390,35 @@ index 0000000000..3ef2fa4e33
 +        AVPacket *cc_pkt = av_packet_alloc();
 +        int k;
 +        /* 2.0.0 T-023(b): follow the caption mode exactly as cc_dec reads it (field 1, valid 608 pair, low byte odd
-+         * parity, control codes 0x14/0x15/0x1c + RCL / RU2-4 / RDC / RTD) — the re-wrap applies to pop-on only */
++         * parity, control codes 0x14/0x15 + RCL / RU2-4 / RDC / TR, RTD) — the re-wrap applies to pop-on only */
 +        for (k = 0; k + 2 < sd->size; k += 3) {
 +            const uint8_t *c3 = sd->data + k;
 +            int hi = c3[1] & 0x7f, lo = c3[2] & 0x7f;
 +            if (!(c3[0] & 4) || (c3[0] & 3) != 0 || !(av_popcount(c3[2]) & 1) || !(av_popcount(c3[1]) & 1))
 +                continue;
-+            if (hi != 0x14 && hi != 0x15 && hi != 0x1c)
++            if (hi != 0x14 && hi != 0x15)          /* 0x1c = the second channel (CC2): cc_dec shows the first */
 +                continue;
 +            if (lo == 0x20)                        t->mode608 = 1;   /* RCL: pop-on */
 +            else if (lo >= 0x25 && lo <= 0x27)     t->mode608 = 2;   /* RU2-4: roll-up */
 +            else if (lo == 0x29)                   t->mode608 = 3;   /* RDC: paint-on */
-+            else if (lo == 0x2b)                   t->mode608 = 4;   /* RTD: text */
++            else if (lo == 0x2a || lo == 0x2b)     t->mode608 = 4;   /* RTD: text */
 +        }
 +        atomic_fetch_add_explicit(&g_cc_a53, 1, memory_order_relaxed);
 +        atomic_fetch_add_explicit(&g_cc_a53_in[t->slot], 1, memory_order_relaxed);
++        /* T-678: only the pairs that carry data. Since December 2026 cc_dec takes a picture without one (cc_valid 0) for a
++         * loss of data: 45 blank the screen, and only 15 good ones in a row bring it back, which a source that sends its
++         * pairs on every other picture (59.94 fps) never has. A pair with a bad second byte was never read. */
 +        if (cc_pkt && av_new_packet(cc_pkt, sd->size) >= 0) {
++            int n = 0;
++            for (k = 0; k + 2 < sd->size; k += 3)
++                if ((sd->data[k] & 7) == 4 && (av_popcount(sd->data[k + 2]) & 1)) {
++                    memcpy(cc_pkt->data + n, sd->data + k, 3);
++                    n += 3;
++                }
++            av_shrink_packet(cc_pkt, n);
++        }
++        if (cc_pkt && cc_pkt->size) {
 +            int ret;
-+            memcpy(cc_pkt->data, sd->data, sd->size);
 +            cc_pkt->pts = cur_us;                 /* cc_dec pkt_timebase is AV_TIME_BASE_Q */
 +            sub.pts     = cur_us;
 +            ret = avcodec_decode_subtitle2(t->dec, &sub, &got, cc_pkt);
@@ -10253,18 +10454,10 @@ index 0000000000..3ef2fa4e33
 +        int end_ms = (sub.end_display_time == UINT32_MAX ||
 +                      sub.end_display_time > PTV_CC_MAX_DISPLAY_MS)
 +                     ? PTV_CC_MAX_DISPLAY_MS : sub.end_display_time;
-+        int settled = 0, ri;
++        int settled = 0, screens = 0;
++        unsigned ri = 0;
++        char *ass;
 +
-+        if (sub.num_rects > 1) {
-+            atomic_fetch_add_explicit(&g_cc_mrect, 1, memory_order_relaxed);
-+            if (!t->mrect_warned) {
-+                t->mrect_warned = 1;
-+                av_log(NULL, AV_LOG_INFO,
-+                       "[PTV-CC]%s cc_dec emitted %d rects for one frame — all of them are "
-+                       "processed in order (see mrect= on the done line)\n",
-+                       cc_tap_tag(t, ttag, sizeof ttag), sub.num_rects);
-+            }
-+        }
 +        /* ANY rect settling settles the frame — `|=`, not `=`. Plain assignment made the
 +         * decision belong to whichever rect happened to come LAST, which is an accident, not a
 +         * rule: on the reachable [erase, text] pair the erase settled and the text then reset
@@ -10272,10 +10465,20 @@ index 0000000000..3ef2fa4e33
 +         * frame's rects have already been acted on, do not also run them" — so it must be
 +         * sticky. Behaviourally this only delays a debounce/erase check by one frame (~33ms)
 +         * in the mixed case; the pending text still flushes on the next frame's timers. */
-+        for (ri = 0; ri < sub.num_rects; ri++) {
-+            if (!sub.rects[ri]->ass)
-+                continue;
-+            settled |= cc_tap_rect(t, sub.rects[ri]->ass, end_ms, cur_us, ttag);
++        while ((ass = cc_next_screen(&sub, &ri))) {
++            settled |= cc_tap_rect(t, ass, end_ms, cur_us, ttag);
++            av_free(ass);
++            screens++;
++        }
++        if (screens > 1) {
++            atomic_fetch_add_explicit(&g_cc_mrect, 1, memory_order_relaxed);
++            if (!t->mrect_warned) {
++                t->mrect_warned = 1;
++                av_log(NULL, AV_LOG_INFO,
++                       "[PTV-CC]%s cc_dec emitted %d screens for one frame — all of them are "
++                       "processed in order (see mrect= on the done line)\n",
++                       cc_tap_tag(t, ttag, sizeof ttag), screens);
++            }
 +        }
 +        avsubtitle_free(&sub);
 +        if (settled)
@@ -15722,10 +15925,10 @@ index 0000000000..3ef2fa4e33
 +}
 diff --git a/fftools/ptvencoder.h b/fftools/ptvencoder.h
 new file mode 100644
-index 0000000000..3a42ddd78d
+index 0000000000..0fffae72f2
 --- /dev/null
 +++ b/fftools/ptvencoder.h
-@@ -0,0 +1,2358 @@
+@@ -0,0 +1,2366 @@
 +#ifndef FFTOOLS_PTVENCODER_H
 +#define FFTOOLS_PTVENCODER_H
 +
@@ -16212,7 +16415,7 @@ index 0000000000..3a42ddd78d
 +    int64_t         tick_dur_us;        /* master video tick (us) */
 +    int             base_sp;            /* adaptive tier: BASE frame_q target (ticks) */
 +    int             raised_sp;          /* adaptive tier: RAISED frame_q target (ticks) */
-+    int             cur_sp;             /* adaptive tier: current target (escalate-owned) */
++    _Atomic int     cur_sp;             /* adaptive tier: current target (escalate-owned; T-664: read by the demux and audio threads too) */
 +    int64_t         bank_advise_us;     /* v0.9.14: rate-limit for the at-ceiling advisory */
 +    pthread_mutex_t lock;               /* cold path: events are seconds-to-hours apart */
 +} CushionRt;
@@ -16292,6 +16495,7 @@ index 0000000000..3a42ddd78d
 + * 0.04s blank-gap median that the wire does not show (reader-independent: max 3.24s, unchanged
 + * by this rule). Read the page addresses off the wire, or use CCExtractor. */
 +#define PTV_CC_MIN_DISPLAY_US 1200000
++#define PTV_DLV_HOLD_S 60                       /* 2.3 T-583: seconds of audio-ahead the gate FIFO holds (labels as sent) */
 +#define PTV_CC_QUIET_US        60000000  /* captions absent this long while A53 keeps arriving
 +                                          * => one [PTV-CC] QUIET line (and one on recovery) */
 +
@@ -16801,6 +17005,7 @@ index 0000000000..3a42ddd78d
 +    int64_t          fg_swr_delay_max_ms;          /* running peak of swr_get_delay for observability */
 +    AVFilterGraph   *afg;                         /* -af present: abuffer -> chain -> abuffersink */
 +    AVFilterContext *afsrc, *afsink;
++    int64_t          fg_end_us;             /* T-665: where the last sound that went into this graph ends (door label); NOPTS = new graph */
 +    int              use_fg;
 +    /* Audio input-format reconfig (ported from legacy 0003 fftools/ffmpeg_filter.c). The -af graph /
 +     * swr is built once for the source's initial params; if the source then changes channel layout /
@@ -16916,6 +17121,10 @@ index 0000000000..3a42ddd78d
 +     * reaches the output: the silence fill must go on, not stop for a frame that is not played) */
 +    int64_t          gs_raw, gs_dur, gs_wall;
 +    int64_t          hfe_wc;                          /* T-478: wall time the last hold fill ended */
++    int64_t          alag_us;                         /* 2.3 T-672: how far behind the picture on air its real sound comes (us) */
++    int64_t          alag_dur, alag_lo, alag_hi;      /* ... this window: sound in it, its nearest and latest frame */
++    int64_t          alag_plo, alag_phi;              /* ... the window before */
++    int              alag_n;                          /* ... windows closed */
 +    int              gs_ok;
 +    int64_t          hsg_src, hsg_dur, hsg_hs, hsg_wc;  /* T-321: previous door frame's source pts / span / applied
 +                                                         * house_skew / wall time (2.3 v2, single input: hsg_hs =
@@ -17061,6 +17270,8 @@ index 0000000000..3a42ddd78d
 +    int64_t          hring_d[PTV_HRING];
 +    int64_t          hring_dcur;
 +    int              hring_dset;
++    int64_t          door_far;                 /* 2.3.0 T-664: the frame at the door lies this far ahead of the house (us) and no D covers it; 0 = no */
++    int64_t          door_far_wc;              /* ... last log, wall */
 +    int              nbs_feeding;                     /* inside nbs_fill_quantum's feed loop */
 +    int              nbs_fills;                       /* quanta synthesized this run (observability) */
 +    /* 2.0.0-pre6 (T-056 §5.1/§5.2): silence while input 0 holds, at door positions that follow where the video is
@@ -18086,10 +18297,10 @@ index 0000000000..3a42ddd78d
 +#endif /* FFTOOLS_PTVENCODER_H */
 diff --git a/fftools/ptvencoder_audio.c b/fftools/ptvencoder_audio.c
 new file mode 100644
-index 0000000000..8c867f05f2
+index 0000000000..22127cb8a3
 --- /dev/null
 +++ b/fftools/ptvencoder_audio.c
-@@ -0,0 +1,4401 @@
+@@ -0,0 +1,4546 @@
 +#include <stdio.h>
 +#include <stdlib.h>
 +#include <string.h>
@@ -20202,6 +20413,36 @@ index 0000000000..8c867f05f2
 +    return a->vph_us;
 +}
 +
++/* 2.3.0 T-664: the door's upper bound, the counterpart of its lower one (what lies behind the front is trimmed): sound is
++ * never placed further ahead of the house than the clock lets a picture run ("resync: picture far ahead of the house").
++ * A source back on a clock hours ahead: the picture's resync writes the new D from the first picture's label, but a frame
++ * read before that write (T-637 keeps the D of its read), or labelled a few ms before that picture, still found the old D:
++ * placed 9091 s ahead, aresample padded it with silence until its buffer was full (46 min) and the track stayed dark after
++ * the source was back (cow-1 FaithNFreedom_TV 2026-12-21, glo-1 Nilo_Filmes 10:46-11:32). Such a frame takes the newest D
++ * if that puts it within the bound. If no D does, no program decision covers it yet: above the audio lead the delivery
++ * gate can hold it is not played (door_far, the fill goes on); below that it is a lead the source labels, as sent. */
++static void door_ahead(AudioState *a, int64_t lab)
++{
++    int64_t pos = atomic_load_explicit(&g_house_out_us, memory_order_relaxed), h0, lead, x, dn;
++    a->door_far = 0;
++    if (a->nbs_feeding || pos <= 0 || !a->h0 || !a->h0_lock)
++        return;
++    pthread_mutex_lock(a->h0_lock); h0 = *a->h0; pthread_mutex_unlock(a->h0_lock);
++    if (h0 == AV_NOPTS_VALUE)
++        return;
++    lead = FFMAX3(atomic_load_explicit(&g_rj_prime_us, memory_order_relaxed),
++                  atomic_load_explicit(&g_bank_us, memory_order_relaxed),
++                  (int64_t)g_curt.cur_sp * atomic_load_explicit(&g_house_tick_us, memory_order_relaxed)) + 2000000;
++    x = lab + (g_aglue_ms > 0 ? a->glue_off_us : 0) - h0 - pos;      /* ahead of the house, D not counted */
++    if (x + a->hsg_hs <= lead)
++        return;
++    dn = ptv_pmap_us(AV_NOPTS_VALUE);
++    if (llabs(x + dn) <= lead)
++        a->hsg_hs = dn;
++    else if (x + a->hsg_hs > lead + PTV_DLV_HOLD_S * 1000000LL)
++        a->door_far = x + a->hsg_hs;
++}
++
 +/* 2.0.0 T-321: the house_skew a real frame meets at the graph door. A short source gap (no hold) ends at the door
 + * before it ends on air: the returning audio arrives while the video still repeats frames through the gap, so
 + * house_skew carries that dup run (2 s flaps: +600 ms); ~1.6 s later the video shows the post-gap content, house_skew
@@ -20219,6 +20460,7 @@ index 0000000000..8c867f05f2
 +     * decision, so there is nothing to keep over a short gap and nothing to freeze in a video-only hold */
 +    if (pm_on(a)) {
 +        a->hsg_hs = a->hring_dset ? a->hring_dcur : ptv_pmap_us(lab);   /* T-637: a kept frame keeps its read's D */
++        door_ahead(a, lab);
 +        return a->hsg_hs;
 +    }
 +    if (frame->best_effort_timestamp != AV_NOPTS_VALUE)
@@ -20345,6 +20587,50 @@ index 0000000000..8c867f05f2
 +    return vr && ar && now - vr >= 500000 && now - ar < 1000000;
 +}
 +
++/* 2.3 T-672: how far behind the picture on air this track's real sound comes, per 1 s of sound (what the door drops counts
++ * too, a pause does not): the hold fill stays behind it. A source slower than real time whose sound is muxed 1.2 s behind
++ * its pictures: the fill, 200 ms behind the picture, ran past sound still to come; every frame then landed 1.0-1.4 s behind
++ * the fill and was dropped, and the fill never ended (glo-8 ForwardOps_TV 2026-12-23: 20 min silent). It grows only to what
++ * two seconds in a row confirm (not for one stale frame) and goes down with the first; sound that comes nearer by 80 ms and
++ * more per second is a backlog after a stall: it reaches the fill by itself. At most PTV_ALAG_MAX_US: the pictures wait for
++ * it in the early-video hold, which gives up after 6 s without sound (or 1.5 x the lateness it measured) */
++#define PTV_ALAG_MAX_US 4000000
++static void alag_track(AudioState *a, const AVFrame *frame)
++{
++    int64_t pos = atomic_load_explicit(&g_house_out_us, memory_order_relaxed), h0, lag;
++    if (pos <= 0 || frame->sample_rate <= 0)
++        return;
++    pthread_mutex_lock(a->h0_lock); h0 = *a->h0; pthread_mutex_unlock(a->h0_lock);
++    if (h0 == AV_NOPTS_VALUE)
++        return;
++    lag = pos + h0 + a->corr.corr_us + a->sstep_us - av_rescale_q(frame->pts, a->ist_tb, AV_TIME_BASE_Q);
++    a->alag_lo   = a->alag_dur ? FFMIN(a->alag_lo, lag) : lag;
++    a->alag_hi   = a->alag_dur ? FFMAX(a->alag_hi, lag) : lag;
++    a->alag_dur += av_rescale(frame->nb_samples, 1000000, frame->sample_rate);
++    if (a->alag_dur < 1000000)
++        return;
++    if (a->alag_hi < a->alag_us)
++        a->alag_us = FFMAX(a->alag_hi, 0);
++    else if (a->alag_n && a->alag_lo >= a->alag_plo - 80000)
++        a->alag_us = av_clip64(FFMIN(a->alag_hi, a->alag_phi), a->alag_us, PTV_ALAG_MAX_US);
++    a->alag_plo = a->alag_lo;
++    a->alag_phi = a->alag_hi;
++    a->alag_n   = 1;
++    a->alag_dur = 0;
++}
++
++/* 2.3 T-673: how far this track's silence may go now, at the graph's door: 200 ms behind the picture on air, or as far as
++ * its real sound comes (T-672): never past the sound still to come. INT64_MAX: no picture on air yet */
++static int64_t fill_front(AudioState *a)
++{
++    int64_t pos = atomic_load_explicit(&g_house_out_us, memory_order_relaxed), h0;
++    pthread_mutex_lock(a->h0_lock); h0 = *a->h0; pthread_mutex_unlock(a->h0_lock);
++    if (h0 == AV_NOPTS_VALUE || pos <= 0)
++        return INT64_MAX;
++    return pos + h0 + a->corr.corr_us + a->sstep_us       /* T-488: + the sync-check steps */
++           - FFMAX(200000, a->alag_us);
++}
++
 +/* convert one source frame to the graph's input and feed it. Its label = the source label minus what the converter
 + * still holds (the output starts that much earlier in source time). */
 +static int cv_feed(AudioState *a, const AVFrame *in)
@@ -20384,6 +20670,41 @@ index 0000000000..8c867f05f2
 +}
 +
 +static int audio_feed(AudioState *a, AVFrame *frame);
++
++/* 2.3.0 T-665: the silence of a long forward step is fed here, not left to aresample. It pads the whole step into its own
++ * buffer, but gives it out only as more frames come in (measured: 1 s with the frame that stepped, 1 s and 2.6 s with the
++ * two after it). One frame placed 4.6 s ahead just before the program's D stepped back, the frames after it dropped behind
++ * the door: 3.5 s of silence stayed in the buffer, nothing was sent for 2.7 s (rich2997long-t389/sync_storm_2 at 78 s) */
++#define PTV_BRIDGE_US     500000                          /* shorter: aresample gives it out with the frame itself */
++#define PTV_BRIDGE_MAX_US (1000000LL * PTV_DLV_HOLD_S)    /* longer: left to aresample as before (what the delivery gate holds) */
++static int gap_bridge(AudioState *a, const AVFrame *like, int64_t from, int64_t to)
++{
++    int64_t left = av_rescale(to - from, like->sample_rate, 1000000), done = 0;
++    int ret = 0;
++    while (left > 0 && ret >= 0) {
++        AVFrame *s = av_frame_alloc();
++        if (!s)
++            return AVERROR(ENOMEM);
++        s->nb_samples  = FFMIN(left, 1024);
++        s->format      = like->format;
++        s->sample_rate = like->sample_rate;
++        s->pts         = av_rescale_q(from + av_rescale(done, 1000000, like->sample_rate), AV_TIME_BASE_Q, a->ist_tb);
++        if ((ret = av_channel_layout_copy(&s->ch_layout, &like->ch_layout)) >= 0 &&
++            (ret = av_frame_get_buffer(s, 0)) >= 0) {
++            av_samples_set_silence(s->extended_data, 0, s->nb_samples, s->ch_layout.nb_channels, s->format);
++            done += s->nb_samples;
++            left -= s->nb_samples;
++            if (g_diag)
++                a->dbg_in_samp += s->nb_samples;
++            if ((ret = av_buffersrc_add_frame(a->afsrc, s)) >= 0) {
++                a->fg_end_us = from + av_rescale(done, 1000000, like->sample_rate);
++                ret = audio_drain_fg(a);
++            }
++        }
++        av_frame_free(&s);
++    }
++    return ret;
++}
 +
 +/* T-637: feed one frame with its own ring D (NOPTS: none — a synthesized frame, or a frame read outside a hold); the
 + * outer frame's D is restored after (the feeds nest: a held frame's replay, the silence a frame's pass synthesizes) */
@@ -20458,6 +20779,7 @@ index 0000000000..8c867f05f2
 +static int audio_feed(AudioState *a, AVFrame *frame)
 +{
 +    uint8_t **out = NULL;
++    int64_t fg_end = AV_NOPTS_VALUE;               /* T-665: this frame's end at the graph's input */
 +    int out_max, got, ret = 0;
 +    int hold_end = 0;                              /* T-640 */
 +    if (a->cv_feeding && !a->hold_feeding && !a->nbs_feeding) {
@@ -21037,6 +21359,20 @@ index 0000000000..8c867f05f2
 +            if (g_vphase && !a->multiview)          /* 2.2.2 T-499: + the shown picture's sub-frame phase */
 +                sk += vph_door(a, frame);
 +            if (sk) frame->pts += av_rescale_q(sk, AV_TIME_BASE_Q, a->ist_tb);
++            if (a->door_far) {                  /* T-664: no program decision covers this frame: silence until one does */
++                int64_t fw = av_gettime_relative();
++                if (!a->door_far_wc || fw - a->door_far_wc > 60000000) {
++                    a->door_far_wc = fw;
++                    av_log(NULL, AV_LOG_WARNING, "[PTV-ADISC] a%d(in%d) sound labelled far ahead of the house (%.1f s) — "
++                           "not played, silence until the program map covers it\n", a->dbg_k, a->dbg_in, a->door_far / 1e6);
++                }
++                a->door_far = 0;
++                if (a->gs_ok) {                 /* T-478: not played — not the track's last arrival */
++                    a->glue_raw_last_us = a->gs_raw; a->glue_raw_dur_us = a->gs_dur; a->glue_wall_last_us = a->gs_wall;
++                }
++                nbs_fill_quantum(a);
++                return 0;
++            }
 +        }
 +        /* 1.0.1-pre14 steer bus (§5 rule 1): the corrector's cumulative trim, injected at the
 +         * SAME single graph-door site as glue_off/house_skew — aresample=async
@@ -21052,6 +21388,8 @@ index 0000000000..8c867f05f2
 +         * corr (on air) and the audio walked ~0.5 s an hour away from the source (TruBLU sandbox rc6-rc9: -4 s in 8 h) */
 +        if (a->sstep_us && frame->pts != AV_NOPTS_VALUE && !a->hold_feeding)
 +            frame->pts += av_rescale_q(a->sstep_us, AV_TIME_BASE_Q, a->ist_tb);
++        if (pm_on(a) && !a->hold_feeding && !a->nbs_feeding && !a->hring_dset && frame->pts != AV_NOPTS_VALUE)
++            alag_track(a, frame);
 +        /* 2.0.0 T-093 part 2: the door span of a multiview fill phase — its silence plus the pad up to the first real
 +         * frame. The PLL's pairing skips frames of that span when they leave the graph (loudnorm holds ~3 s, so they
 +         * leave after the slot is back): paired against the returning picture's ring they read +19 s, the noise floor
@@ -21111,7 +21449,15 @@ index 0000000000..8c867f05f2
 +                    if (a->gs_ok) {             /* T-478: not played — not the track's last arrival */
 +                        a->glue_raw_last_us = a->gs_raw; a->glue_raw_dur_us = a->gs_dur; a->glue_wall_last_us = a->gs_wall;
 +                    }
-+                    nbs_fill_quantum(a);
++                    /* T-673: the track already played (or sent ahead) beyond the picture on air: no silence is due
++                     * yet. Going on at the speed of the returning sound, the fill was never reached (labels 6 s ahead
++                     * for a while, then back: silent for good) */
++                    if (!pm_on(a) || a->acomp_exp_us < fill_front(a))
++                        nbs_fill_quantum(a);
++                    else {
++                        a->nbs_last_house_us = atomic_load_explicit(&g_house_out_us, memory_order_relaxed);
++                        a->nbs_last_wall_us  = av_gettime_relative();
++                    }
 +                    return 0;
 +                }
 +                if (a->nbs_cu_n)
@@ -21203,18 +21549,26 @@ index 0000000000..8c867f05f2
 +         * a house_skew or LAYERA step that reaches swr counts, by design). */
 +        if (frame->pts != AV_NOPTS_VALUE) {
 +            int64_t inus = av_rescale_q(frame->pts, a->ist_tb, AV_TIME_BASE_Q);
-+            if (a->acomp_exp_us != AV_NOPTS_VALUE && llabs(inus - a->acomp_exp_us) > 25000) {
++            /* T-665: against the graph's own end — acomp_exp_us is cleared at every deliberate step, the graph goes on */
++            int64_t gap0 = a->fg_end_us;
++            int bridge;
++            fg_end = inus + (frame->sample_rate > 0 ? av_rescale(frame->nb_samples, 1000000, frame->sample_rate) : 0);
++            bridge = gap0 != AV_NOPTS_VALUE && inus - gap0 > PTV_BRIDGE_US && inus - gap0 <= PTV_BRIDGE_MAX_US;
++            if (bridge || (a->acomp_exp_us != AV_NOPTS_VALUE && llabs(inus - a->acomp_exp_us) > 25000)) {
 +                int64_t nowc = av_gettime_relative();
 +                a->acomp_cnt++;
 +                if (a->acomp_log_us == 0 || nowc - a->acomp_log_us >= 10000000) {
 +                    a->acomp_log_us = nowc;
 +                    av_log(NULL, AV_LOG_WARNING,
-+                           "[PTV-ACOMP] a%d(in%d) input pts step %+"PRId64"ms — swr hard compensation likely (click risk) (total %"PRId64")\n",
-+                           a->dbg_k, a->dbg_in, (inus - a->acomp_exp_us) / 1000, a->acomp_cnt);
++                           "[PTV-ACOMP] a%d(in%d) input pts step %+"PRId64"ms — %s (total %"PRId64")\n",
++                           a->dbg_k, a->dbg_in, (inus - (bridge ? gap0 : a->acomp_exp_us)) / 1000, bridge ? "filled with silence" :
++                           "swr hard compensation likely (click risk)", a->acomp_cnt);
 +                }
 +            }
 +            a->acomp_exp_us = inus + (frame->sample_rate > 0 ?
 +                av_rescale(frame->nb_samples, 1000000, frame->sample_rate) : 0);
++            if (bridge && (ret = gap_bridge(a, frame, gap0, inus)) < 0)
++                return ret;
 +        }
 +        if (g_diag && frame->pts != AV_NOPTS_VALUE) {   /* [PTV-ASTEP] pre-graph label-step detector */
 +            int64_t inus = av_rescale_q(frame->pts, a->ist_tb, AV_TIME_BASE_Q);
@@ -21232,6 +21586,8 @@ index 0000000000..8c867f05f2
 +        }
 +        if ((ret = av_buffersrc_add_frame(a->afsrc, frame)) < 0)
 +            return ret;
++        if (fg_end != AV_NOPTS_VALUE)
++            a->fg_end_us = fg_end;                 /* before the drain: a re-anchor in it does not move the graph */
 +        return audio_drain_fg(a);
 +    }
 +    if (!a->swr)                       /* v0.9.17.1: path dead (init failed, AFMT retry pending) — drop, never deref NULL */
@@ -22146,8 +22502,8 @@ index 0000000000..8c867f05f2
 +
 +/* 2.0.0-pre6 (T-056 §5.1/§5.2): silence while input 0 holds. This track's door position is
 + * label + glue_off + corr + D(label) (2.3 v2: the program map); the fill follows where the video is on air (house
-+ * output + h0, the door's own domain) 200 ms behind. Frames are stamped AT the door (hold_feeding: AGLUE and the door
-+ * additions are skipped) and raw labels stay untouched; the returning sound is placed at its label + D and what the
++ * output + h0, the door's own domain) 200 ms behind, or as far as the track's sound comes (T-672). Frames are stamped AT
++ * the door (hold_feeding: AGLUE and the door additions are skipped) and raw labels stay untouched; the returning sound is placed at its label + D and what the
 + * fill already played is trimmed at the door. Only while the track itself is silent (no real frame for
 + * max(150 ms, 3 x its arrival cadence)):
 + * a PSI-only hold keeps its real audio, and real frames arriving before the hold ends stop the fill.
@@ -22156,7 +22512,6 @@ index 0000000000..8c867f05f2
 +static void hold_fill_quantum(AudioState *a)
 +{
 +    int64_t dur_us, door, target, now = av_gettime_relative();
-+    int64_t h0, pos;
 +    int n, i, ret = 0;
 +
 +    /* 2.3 v2: the fill follows WHERE THE VIDEO IS ON AIR (house output + h0, the door's own domain) 200 ms behind, and
@@ -22164,12 +22519,12 @@ index 0000000000..8c867f05f2
 +    if (!pm_on(a) || !a->pts_set || !a->use_fg || a->fg_in_rate <= 0 || a->acomp_exp_us == AV_NOPTS_VALUE ||
 +        !(a->glue_raw_last_us == AV_NOPTS_VALUE || now - a->glue_wall_last_us >= FFMAX(150000, 3 * a->glue_cad_us)))
 +        return;
-+    pos = atomic_load_explicit(&g_house_out_us, memory_order_relaxed);
-+    pthread_mutex_lock(a->h0_lock); h0 = *a->h0; pthread_mutex_unlock(a->h0_lock);
-+    if (h0 == AV_NOPTS_VALUE || pos <= 0)
-+        return;
++    if (!a->hold_fill_us && a->alag_dur >= 200000 && a->alag_hi < a->alag_us)   /* T-672: it came nearer just before it stopped */
++        a->alag_us = FFMAX(a->alag_hi, 0);
 +    dur_us = av_rescale(1024, 1000000, a->fg_in_rate);
-+    target = pos + h0 + a->corr.corr_us + a->sstep_us - 200000;   /* T-488: + the sync-check steps */
++    target = fill_front(a);
++    if (target == INT64_MAX)
++        return;
 +    door   = a->acomp_exp_us;
 +    if (target - door > 2000000)
 +        target = door + 2000000;
@@ -22431,6 +22786,7 @@ index 0000000000..8c867f05f2
 +             tb.num, tb.den, a->fg_in_rate,
 +             av_get_sample_fmt_name(a->fg_in_fmt), chl);
 +    if ((ret = avfilter_graph_create_filter(&a->afsrc, bsrc, "in", args, NULL, a->afg)) < 0) goto end;
++    a->fg_end_us = AV_NOPTS_VALUE;
 +    if ((ret = avfilter_graph_create_filter(&a->afsink, bsink, "out", NULL, NULL, a->afg)) < 0) goto end;
 +
 +    av_channel_layout_describe(&a->out_chl, outchl, sizeof outchl);   /* -ac:a:N target layout */
@@ -30156,10 +30512,10 @@ index 0000000000..f48eba76fb
 +
 diff --git a/fftools/ptvencoder_gate.c b/fftools/ptvencoder_gate.c
 new file mode 100644
-index 0000000000..120854d38d
+index 0000000000..aa7d02670c
 --- /dev/null
 +++ b/fftools/ptvencoder_gate.c
-@@ -0,0 +1,1141 @@
+@@ -0,0 +1,1140 @@
 +#include <stdio.h>
 +#include <stdlib.h>
 +#include <string.h>
@@ -30216,7 +30572,6 @@ index 0000000000..120854d38d
 +                                                * so the old 2s default cap-saturated (dlvforced climbing); 3s lets the
 +                                                * precise DTS-match win (dlvforced→0) with margin, harmless on low-hold
 +                                                * channels (match wins well before 3s), still bounds a stuck encoder to 3s. */
-+#define PTV_DLV_HOLD_S 60                       /* 2.3 T-583: seconds of audio-ahead the gate FIFO holds (labels as sent) */
 +static int     g_delivery_maxq = 1024;        /* PTV_DELIVERY_MAXQ: hold-FIFO size backstop (total-stall back-pressure point).
 +                                               * v0.9.14.1: default 512->1024 and auto-sized for the AUTO-BANK ceiling like
 +                                               * the deep-preroll path sizes itself (Unique_TV: a 10s bank holds ~470 audio
@@ -32131,10 +32486,10 @@ index 0000000000..4a0614cfdc
 +#endif /* FFTOOLS_PTVENCODER_LANG_H */
 diff --git a/fftools/ptvencoder_legend.c b/fftools/ptvencoder_legend.c
 new file mode 100644
-index 0000000000..1ece91e661
+index 0000000000..02e7992625
 --- /dev/null
 +++ b/fftools/ptvencoder_legend.c
-@@ -0,0 +1,930 @@
+@@ -0,0 +1,935 @@
 +#include <stdio.h>
 +#include <stdlib.h>
 +#include <string.h>
@@ -32475,11 +32830,10 @@ index 0000000000..1ece91e661
 +        "             line (where it is global, not per slot — the guard runs downstream of the\n"
 +        "             per-slot fan-out and cannot be attributed to one).\n"
 +        "  mrect      (shown when >0, [PTV-CC] done line) cc_dec subtitles that carried MORE THAN\n"
-+        "             ONE rect for a single frame — an EDM followed by the next screen's\n"
-+        "             characters is the reachable case. Every rect is processed, in order; the\n"
-+        "             counter exists because reading only rect 0 used to classify the whole packet\n"
-+        "             by the ERASE and throw the text away. Nonzero is NORMAL for such a source,\n"
-+        "             not a fault. One [PTV-CC] INFO line names it the first time it happens.\n"
++        "             ONE screen for a single frame — an EDM followed by the next screen's\n"
++        "             characters. Every screen is processed, in order (the rows of one screen,\n"
++        "             separate events since FFmpeg of December 2026, count as one, T-678).\n"
++        "             Nonzero is NORMAL for such a source, not a fault. One [PTV-CC] INFO line names it the first time it happens.\n"
 +        "             (2.1 T-326) [PTV-CC] inK captions of a corrupt-discarded picture kept: the picture is\n"
 +        "             dropped before decode, its EIA-608 pair still reaches the tap in display order;\n"
 +        "             [PTV-CC] inK the source carries EIA-608 captions but -cc_extract is not set for it\n");
@@ -32520,6 +32874,9 @@ index 0000000000..1ece91e661
 +        "                 off after 10 s its offset is ADOPTED (its own timing: lipsync= excludes it). Also:\n"
 +        "                 'did not cross / crossed after the video's step', 'its own step ... erased on the\n"
 +        "                 stream' (a joint backward step erased per stream by its own step, rc7)\n"
++        "                 2.3.0-pre15: 'late sound' / 'not ahead of the pictures (late sound, a part of it lost)' =\n"
++        "                 the sound came late and a part of it is missing: its labels are right, sent as they are,\n"
++        "                 never MUTED. 'audio on time by its own labels' = an offset taken before is dropped\n"
 +        "                 2.3 (single input): 'D a -> b s from content X s (why)' = the program delay D (one\n"
 +        "                 program map for every stream: out = label - start + D) changes for content from\n"
 +        "                 label X on; hs= on the status line prints D\n"
@@ -32615,11 +32972,14 @@ index 0000000000..1ece91e661
 +        "                 phase, previously silent/restart-only; PTV_NBS_FILL=1 additionally\n"
 +        "                 synthesizes dense silence while the phase lasts (labels stay valid,\n"
 +        "                 corrector held off, first real frame classified as a resume-anchor)\n"
++        "                 'sound labelled far ahead of the house (N s)': a source back on a clock far\n"
++        "                 ahead, no program delay covers the sound yet: silence until one does (1/min)\n"
 +        "  [PTV-ANCHOR]   (v0.9.16.3) birth A/V relationship: h0 (first video frame) + each\n"
 +        "                 audio track's first_audio-h0 offset and pre-anchor drop counts — a\n"
 +        "                 startup-structural lip-sync offset is visible HERE, not in drift\n"
 +        "  [PTV-ACOMP]    (1.0.1-pre3) graph-input audio pts step >25ms — aresample will hard-\n"
 +        "                 compensate (instantaneous sample insert/drop, click risk); rate-limited\n"
++        "                 'filled with silence': a step of 0.5..60 s ahead, its silence is sent at once;\n"
 +        "                 ~1/10s per track, total in the line; acomp= on the mosaic [PTV-AVSYNC] DIAG line\n"
 +        "  [PTV-AF]       (WARNING, start) -af/-filter:a on output N differs from output 0 and is IGNORED: the\n"
 +        "                 audio graph is built once per track from output 0 (-filter:a:N = per track)\n"
@@ -35920,10 +36280,10 @@ index 0000000000..7ddb41d8cb
 +}
 diff --git a/fftools/ptvencoder_timeline.c b/fftools/ptvencoder_timeline.c
 new file mode 100644
-index 0000000000..11b2ce4603
+index 0000000000..e9477a9a24
 --- /dev/null
 +++ b/fftools/ptvencoder_timeline.c
-@@ -0,0 +1,1848 @@
+@@ -0,0 +1,1909 @@
 +/*
 + * ptvencoder — 2.1 T-409: the program timeline, source stage (M_in).
 + *
@@ -35965,6 +36325,7 @@ index 0000000000..11b2ce4603
 +#define TL_AWAIT_US   5000000       /* 2.2.1 T-463: an audio the video's big step left behind is awaited on its new path */
 +#define TL_CLK_US     1000000       /* 2.2.1 T-480: an audio is on the program clock within this of its own A/V label offset */
 +#define TL_MUTE_US    10000000      /* 2.2.1 T-480: an audio off the program clock is silent this long at most, then adopted */
++#define TL_LATE_US    30000000      /* 2.3 T-673: a pause its labels ran on through says this long that the sound comes late */
 +
 +typedef struct TlPkt {
 +    AVPacket *pkt;
@@ -36020,6 +36381,11 @@ index 0000000000..11b2ce4603
 +    int     clk_ok;                           /* clk_ref is set */
 +    int64_t clk_ref;                          /* the source's own A/V label offset: its labels (less a big offset) minus the
 +                                               * video's path at the same arrival time, while it is on the program clock */
++    int64_t bk_wc;                            /* 2.3 T-673: its sound last came late (its PID paused over 1 s, labels ran on) */
++    int64_t clk_top;                          /* ... where its labels lie when it is on time: the highest offset (as clk_ref)
++                                               * they held for 2 s on the program clock. A delay only moves them down from it */
++    int64_t top_min, top_wc, top_at;          /* ... the 2 s being read: their lowest offset, since when, the last packet */
++    int64_t near_wc;                          /* ... muted / offset: its own labels lie at clk_top since then (0 = not) */
 +    int64_t clk_cand, clk_cand_wc;            /* a new offset its labels as sent settle on (2 s steady: the new truth) */
 +    int64_t big_pub;                          /* T-480: rep_big as last published to the sync check (g_rsx.eo_us) */
 +} TlStream;
@@ -36269,6 +36635,14 @@ index 0000000000..11b2ce4603
 +    return 1;
 +}
 +
++/* 2.3 T-673: the stream's own labels (less any offset held on it) lie where its sound lies on time: not ahead of clk_top, at
++ * most TL_BIG_US behind it. off = clk_off()'s */
++static int clk_near(const TlStream *s, int64_t off)
++{
++    off += s->clk_ref - s->clk_top;
++    return off <= TL_CLK_US && off >= -TL_BIG_US;
++}
++
 +/* T-480: learn the source's own A/V label offset from an audio packet on its path — only while the stream is on the
 + * program clock (not muted, no big offset). Slow, near the reference; labels as sent that settle elsewhere for 2 s are
 + * the source's new truth (a restart whose audio lands 0.8 s / 6 s off its pictures: vt-adjp, vt-vfgap); a PES tail after
@@ -36280,8 +36654,21 @@ index 0000000000..11b2ce4603
 +    if (s->mute || s->rep_big || d->ifmt->streams[si]->codecpar->codec_type != AVMEDIA_TYPE_AUDIO ||
 +        !clk_off(d, t, si, s_us, nw, 0, &off))
 +        return;
++    if (!s->top_wc || nw - s->top_at > 500000) {
++        s->top_wc  = nw;
++        s->top_min = INT64_MAX;
++    }
++    s->top_at  = nw;
++    s->top_min = FFMIN(s->top_min, off + s->clk_ref);
++    if (nw - s->top_wc >= 2000000) {
++        s->clk_top = FFMAX(s->clk_top, s->top_min);
++        s->top_wc  = 0;
++    }
 +    if (!s->clk_ok) {
++        s->clk_top     = off;
 +        s->clk_ref     = off;
++        if (off < -TL_CLK_US)
++            s->bk_wc = nw;                    /* T-673: its first sound came late: the pause was before it */
 +        s->clk_ok      = 1;
 +        s->clk_cand_wc = 0;
 +    } else if (llabs(off) <= TL_CLK_US / 4) {
@@ -37189,9 +37576,22 @@ index 0000000000..11b2ce4603
 +            if ((big || s->mute) && tl_mute_on()) {
 +                int64_t eu = s->new_last_us, ew = nw, off = 0;
 +                run_end(t, si, &eu, &ew);
-+                if (clk_off(d, t, si, eu, ew, 1, &off) && s->clk_ok && llabs(off) <= TL_CLK_US) {
++                int judged = clk_off(d, t, si, eu, ew, 1, &off) && s->clk_ok;
++                /* 2.3 T-673: the offset is read at the arrival: sound that comes late reads behind its reference, and a
++                 * reference learned from late sound makes sound on time read ahead of it. A delay never puts sound ahead of
++                 * where it lies on time (clk_top): a forward step that lands there or behind is lost sound in a late stream,
++                 * no clock of its own. Within TL_LATE_US of a pause its labels ran on through clk_top may not be known yet
++                 * (never on time so far): then not ahead of the pictures. (glo-1 / glo-8 Fe_TV 2026-12-23: nothing on the
++                 * audio PID for 9-15 s, then the backlog, 5.4 s of it missing. The step over the missing part was muted, its
++                 * offset adopted, again at every hole: -902 s, silent for hours with half the sound on time) */
++                int64_t top = s->bk_wc && nw - s->bk_wc < TL_LATE_US ? FFMAX(s->clk_top, 0) : s->clk_top;
++                int late = judged && js > 0 && (s->mute || s->rep_big ? clk_near(s, off) :
++                                                off + s->clk_ref <= top + TL_CLK_US);
++                if (late || (judged && llabs(off) <= TL_CLK_US)) {
 +                    cls = s->mute || s->rep_big ? "audio back on the program clock, labels as sent" :
-+                                                  "single-stream step onto the program clock, labels as sent";
++                          llabs(off) <= TL_CLK_US ? "single-stream step onto the program clock, labels as sent" :
++                                                    "single-stream step not ahead of the pictures (late sound, a part of it "
++                                                    "lost), labels as sent";
 +                    s->rep_new  = -s->rep_big;
 +                    s->rep_us  -= s->rep_big;
 +                    s->rep_big  = 0;
@@ -37203,11 +37603,15 @@ index 0000000000..11b2ce4603
 +                        s->mute     = 1;
 +                        s->mute_wc  = nw;
 +                        s->mute_rep = 0;
++                        s->near_wc  = 0;
 +                    }
++                    if (js < 0)
++                        s->clk_top += js;     /* T-673: labels that step back lose no sound: it lies on time that much lower */
 +                    s->mute_rep -= js;
 +                }
 +                av_log(NULL, AV_LOG_WARNING, "[PTV-TL] in%d stream %d: %s — step %+.3f s, %+.3f s from the program clock "
-+                       "(band %.1f s)\n", d->rsync_slot, si, s->mute ? "MUTED" : "on the program clock", js / 1e6,
++                       "(band %.1f s)\n", d->rsync_slot, si, s->mute ? "MUTED" :
++                       late && llabs(off) > TL_CLK_US ? "late sound" : "on the program clock", js / 1e6,
 +                       off / 1e6, TL_CLK_US / 1e6);
 +                continue;
 +            }
@@ -37668,6 +38072,8 @@ index 0000000000..11b2ce4603
 +                   "return leg, repair undone", rp / 1e6, s->rep_us / 1e6);
 +        }
 +    }
++    if (s->last_wc && nw - s->last_wc - FFMAX(s_us - (s->last_us + s->step_us), 0) > 1000000)
++        s->bk_wc = nw;                        /* T-673: more silence than missing labels: what follows comes late */
 +    /* a forward jump the stream's own wall silence explains (J <= W) is a kept hole whatever its partners do: no offset
 +     * moves, nothing is relabelled or erased — a window would only hold the input (heavy loss: every lost audio run held
 +     * all streams up to 1 s, vt-cap-awe loss_100 audio dark 2.1 s, pre8 0.84 s). Windows stay for what can move the
@@ -37709,18 +38115,30 @@ index 0000000000..11b2ce4603
 +            atomic_fetch_add_explicit(d->disturb_epoch, 1, memory_order_relaxed);
 +        return 0;
 +    }
-+    if (s->mute) {
++    if (s->mute || s->rep_big < 0) {
 +        /* T-480: a muted audio going on on its own path. Its labels read on the program clock again (the program moved
 +         * to it, or it came back below the window threshold): unmuted, labels as sent. Still off it TL_MUTE_US after it
 +         * left: it stays there — placed by its arrival next to the pictures: the offset that keeps its labels where they
-+         * were (its content ran on with the wall) is adopted, once; its step back to the program clock undoes it */
++         * were (its content ran on with the wall) is adopted, once; its step back to the program clock undoes it.
++         * 2.3 T-673: an offset that places it later (a forward step taken back), while its own labels lie where its sound
++         * lies on time (clk_top) for 2 s, was late sound: not adopted, or undone. Kept, it grew at every hole of such a source */
 +        int64_t off = 0, rp = s->mute_rep;
-+        int on = !s->rep_big && clk_off(d, t, si, s_us, nw, 0, &off) && s->clk_ok && llabs(off) <= TL_CLK_US;
-+        if (on || nw - s->mute_wc >= TL_MUTE_US) {
++        int ref = clk_off(d, t, si, s_us, nw, 0, &off) && s->clk_ok;
++        int on  = s->mute && !s->rep_big && ref && llabs(off) <= TL_CLK_US, own;
++        if (!ref || !clk_near(s, off))
++            s->near_wc = 0;
++        else if (!s->near_wc)
++            s->near_wc = nw;
++        own = !on && s->rep_big + rp < 0 && s->near_wc && nw - s->near_wc >= 2000000;
++        if (on || own || (s->mute && nw - s->mute_wc >= TL_MUTE_US)) {
++            int muted = s->mute;
 +            s->mute = 0;
 +            s->mute_rep = 0;
++            s->near_wc = 0;
 +            if (on)
 +                rp = 0;
++            else if (own)
++                rp = -s->rep_big;
 +            if (rp) {
 +                s->rep_us  += rp;
 +                s->rep_big += rp;
@@ -37733,11 +38151,14 @@ index 0000000000..11b2ce4603
 +            av_log(NULL, AV_LOG_WARNING, "[PTV-TL] in%d event #%"PRId64" (stream %d): %s — %+.3f s off the program clock, "
 +                   "silent %.1f s, offset on the stream %+.3f s\n", d->rsync_slot, t->ev_n, si,
 +                   on ? "audio back on the program clock, unmuted, labels as sent" :
++                   own ? "audio on time by its own labels, labels as sent" :
 +                        "audio steadily off the program clock, placed by its arrival (offset adopted)",
-+                   off / 1e6, (nw - s->mute_wc) / 1e6, s->rep_big / 1e6);
++                   off / 1e6, muted ? (nw - s->mute_wc) / 1e6 : 0.0, s->rep_big / 1e6);
 +        }
-+    } else
++    } else {
++        s->near_wc = 0;
 +        clk_learn(d, t, si, s_us, nw);
++    }
 +    path_take(s, s_us, nw);
 +    return tl_out(d, t, si, pkt);
 +}

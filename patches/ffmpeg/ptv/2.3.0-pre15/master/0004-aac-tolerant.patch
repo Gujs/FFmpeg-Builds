@@ -1,16 +1,16 @@
 diff --git a/libavcodec/aac/aacdec.c b/libavcodec/aac/aacdec.c
-index 60eb6ee9fc..bae2ffc271 100644
+index 5615470162..2a078f6fd3 100644
 --- a/libavcodec/aac/aacdec.c
 +++ b/libavcodec/aac/aacdec.c
-@@ -60,6 +60,7 @@
- #include "libavutil/macros.h"
+@@ -61,6 +61,7 @@
  #include "libavutil/mem.h"
  #include "libavutil/opt.h"
+ #include "libavutil/reverse.h"
 +#include "libavutil/samplefmt.h"
  #include "libavutil/tx.h"
  #include "libavutil/version.h"
  #include "libavutil/refstruct.h"
-@@ -205,6 +206,14 @@ static int frame_configure_elements(AVCodecContext *avctx)
+@@ -206,6 +207,14 @@ static int frame_configure_elements(AVCodecContext *avctx)
      if ((ret = ff_get_buffer(avctx, ac->frame, 0)) < 0)
          return ret;
  
@@ -25,7 +25,7 @@ index 60eb6ee9fc..bae2ffc271 100644
      /* map output channel pointers to AVFrame data */
      for (ch = 0; ch < avctx->ch_layout.nb_channels; ch++) {
          if (ac->output_element[ch])
-@@ -779,6 +788,84 @@ ChannelElement *ff_aac_get_che(AACDecContext *ac, int type, int elem_id)
+@@ -795,6 +804,100 @@ ChannelElement *ff_aac_get_che(AACDecContext *ac, int type, int elem_id)
      }
  }
  
@@ -72,6 +72,22 @@ index 60eb6ee9fc..bae2ffc271 100644
 +}
 +
 +/**
++ * Start a fresh pattern. The synthesis only visits configured elements, so an
++ * unexpected element of an earlier frame may still be marked present: drop its
++ * spectrum, else a later layout that includes the element would play it.
++ */
++static void tolerant_new_frame(AACDecContext *ac)
++{
++    ac->tol_n = 0;
++    if (!ac->tolerant_ch_alloc)
++        return;
++    for (int type = 0; type < FF_ARRAY_ELEMS(ac->che); type++)
++        for (int id = 0; id < MAX_ELEM_ID; id++)
++            if (ac->che[type][id])
++                ac->che[type][id]->present = 0;
++}
++
++/**
 + * End-of-frame persistence check for tolerant_ch_alloc. Called only after the
 + * whole frame parsed and rendered (windowing/overlap state stays continuous
 + * across discarded qualification frames). Returns 0 to release the frame,
@@ -110,15 +126,15 @@ index 60eb6ee9fc..bae2ffc271 100644
  /**
   * Decode an array of 4 bit element IDs, optionally interleaved with a
   * stereo/mono switching bit.
-@@ -2444,6 +2531,7 @@ static int decode_frame_ga(AVCodecContext *avctx, AACDecContext *ac,
-     int samples = 0, multiplier, audio_found = 0, pce_found = 0, sce_count = 0;
- 
+@@ -2680,6 +2783,7 @@ static int decode_frame_ga(AVCodecContext *avctx, AACDecContext *ac,
      int payload_alignment = get_bits_count(gb);
-+    ac->tol_n = 0;                             /* tolerant_ch_alloc: fresh pattern per frame */
+ 
+     ac->nb_drc_payloads = 0;
++    tolerant_new_frame(ac);
      // parse
      while ((elem_type = get_bits(gb, 3)) != TYPE_END) {
          elem_id = get_bits(gb, 4);
-@@ -2465,9 +2553,13 @@ static int decode_frame_ga(AVCodecContext *avctx, AACDecContext *ac,
+@@ -2701,9 +2805,13 @@ static int decode_frame_ga(AVCodecContext *avctx, AACDecContext *ac,
              che_presence[elem_type][elem_id]++;
  
              if (!(che=ff_aac_get_che(ac, elem_type, elem_id))) {
@@ -135,7 +151,7 @@ index 60eb6ee9fc..bae2ffc271 100644
              }
              samples = ac->oc[1].m4ac.frame_length_short ? 960 : 1024;
              che->present = 1;
-@@ -2580,6 +2672,19 @@ static int decode_frame_ga(AVCodecContext *avctx, AACDecContext *ac,
+@@ -2833,6 +2941,19 @@ static int decode_frame_ga(AVCodecContext *avctx, AACDecContext *ac,
  
      spectral_to_sample(ac, samples);
  
@@ -155,8 +171,8 @@ index 60eb6ee9fc..bae2ffc271 100644
      if (ac->oc[1].status && audio_found) {
          avctx->sample_rate = ac->oc[1].m4ac.sample_rate << multiplier;
          avctx->frame_size = samples;
-@@ -3113,6 +3218,9 @@ static const AVOption options[] = {
-     { "target_level", "Target output loudness in dBFS for xHE-AAC normalization (0 = disabled)",
+@@ -3370,6 +3491,9 @@ static const AVOption options[] = {
+     { "target_level", "Target output level in dBFS for AAC normalization (0 = disabled)",
          OFF(target_level), AV_OPT_TYPE_INT, { .i64 = 0 }, -70, 0, AACDEC_FLAGS },
  
 +    { "tolerant_ch_alloc", "Allocate channel elements missing from the configured layout on demand instead of failing the frame",
@@ -166,10 +182,10 @@ index 60eb6ee9fc..bae2ffc271 100644
  };
  
 diff --git a/libavcodec/aac/aacdec.h b/libavcodec/aac/aacdec.h
-index e0b6145481..f5361a81e3 100644
+index 527f49144f..531f3ee27f 100644
 --- a/libavcodec/aac/aacdec.h
 +++ b/libavcodec/aac/aacdec.h
-@@ -605,6 +605,28 @@ struct AACDecContext {
+@@ -614,6 +614,28 @@ struct AACDecContext {
      int target_level;
      int warned_loudness_missing;
  

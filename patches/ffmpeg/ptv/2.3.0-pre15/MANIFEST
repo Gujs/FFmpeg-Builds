@@ -1,0 +1,8 @@
+version=2.3.0-pre15
+channel=dev
+tag=ptv-2.3.0-pre15
+source_commit=f9145094c097edcf2bca20f53c9e9493e1959aa0
+branches=master
+verified_master=657dcc394fd957bb06907d33e0123ca2e28b8517
+verified_date=2026-12-25
+supersedes=2.3.0-pre14
