@@ -1,0 +1,8 @@
+version=2.4.0
+channel=stable
+tag=ptv-2.4.0
+source_commit=187c5c34cf22afbd62a5fb6f03c1c16021b5203f
+branches=master
+verified_master=6c81307cf5d38f02b993b0ad81feb9fe000c9060
+verified_date=2026-12-29
+supersedes=2.4.0-pre5
