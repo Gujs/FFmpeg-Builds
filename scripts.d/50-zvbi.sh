@@ -39,6 +39,8 @@ ffbuild_dockerbuild() {
     fi
 
     ./configure "${myconf[@]}"
+    # both font rules write the same xbmfont-tmp: racy with -j
+    make -C src -j1 ccfont2.xbm wstfont2.xbm
     make -C src -j$(nproc)
     make -C src install DESTDIR="$FFBUILD_DESTDIR"
     make SUBDIRS=. install DESTDIR="$FFBUILD_DESTDIR"
