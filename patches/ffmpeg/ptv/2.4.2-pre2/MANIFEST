@@ -1,8 +1,0 @@
-version=2.4.2-pre2
-channel=dev
-tag=ptv-2.4.2-pre2
-source_commit=fa09401af7108ee04824d0da6dd5ce2fe555b72e
-branches=master
-verified_master=9f43c50c0bbe14aa9c020357916beb9f6ddab5f4
-verified_date=2026-12-30
-supersedes=2.4.2-pre1

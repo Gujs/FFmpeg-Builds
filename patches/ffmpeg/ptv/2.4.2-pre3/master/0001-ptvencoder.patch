@@ -107,16 +107,26 @@ index 3ffcedf1b8..f6f2ce7120 100644
      fftools/textformat/tf_compact.o   \
 diff --git a/fftools/ptvencoder-changelog.md b/fftools/ptvencoder-changelog.md
 new file mode 100644
-index 0000000000..f73eca66dd
+index 0000000000..85afd7712f
 --- /dev/null
 +++ b/fftools/ptvencoder-changelog.md
-@@ -0,0 +1,7565 @@
+@@ -0,0 +1,7575 @@
 +# ptvencoder version history
 +
 +Per-release notes, extracted verbatim from the `ptvencoder.c` header on 2026-07-03
 +(the in-code block had grown to ~190 comment lines). **Add new release notes HERE,**
 +keep only the current `PTVENCODER_VERSION` define in the source. This file is part of
 +the v2 `0001` patch (additive, travels with the source to the build box).
++
++## 2.4.2-pre3 — a lip sync reading that comes back (T-668), cheaper loudness (T-721)
++
++- **T-668** `lipsync=--` no longer stays until the next reopen after a step of the sound's labels that could not be answered (sound
++  without a steady place over seconds: big PES, a slow muxer). The sound's place is taken minute by minute: at the place of the last
++  5 minutes before the step for 5 minutes in a row, the reading comes back ("back at its place from before it for 5 min"). Only the
++  status changes: labels stay as sent, nothing is repaired. A source whose place moves from minute to minute, or was not known
++  before the step, keeps `--`.
++- **T-721** The loudness filter needs about 76 % less CPU with FFmpeg master from 2026-12-30 (`80a550d31f`): it adds up each 100 ms once.
++  The sound is the same. No change of ours.
 +
 +## 2.4.2-pre2 — fewer repeated pictures on a slow source (T-713)
 +
@@ -7678,10 +7688,10 @@ index 0000000000..f73eca66dd
 +via the banner / `-version`.
 diff --git a/fftools/ptvencoder.c b/fftools/ptvencoder.c
 new file mode 100644
-index 0000000000..65587d7c18
+index 0000000000..95213a296c
 --- /dev/null
 +++ b/fftools/ptvencoder.c
-@@ -0,0 +1,9285 @@
+@@ -0,0 +1,9287 @@
 +/*
 + * ptvencoder — purpose-built live MPEG-TS re-encoder on a house-clock timing engine.
 + * Architecture & design: analysis/ptvencoder-functional-spec.md
@@ -7731,7 +7741,7 @@ index 0000000000..65587d7c18
 +const char program_name[] = "ptvencoder";
 +const int  program_birth_year = 2026;
 +
-+#define PTVENCODER_VERSION "2.4.2-pre2"   /* bump per release; notes go in ptvencoder-changelog.md */
++#define PTVENCODER_VERSION "2.4.2-pre3"   /* bump per release; notes go in ptvencoder-changelog.md */
 +#define PTV_FRAME_QDEPTH 48    /* decode->output jitter buffer (frames); holds the pre-roll cushion */
 +int     g_diag;
 +/* multiview coarse re-anchor: clear a slot's accumulated dup skew when it returns from a
@@ -8143,6 +8153,7 @@ index 0000000000..65587d7c18
 +_Atomic int     g_hb_vq[PTV_MAX_INPUT];
 +_Atomic int     g_hb_out_pos;
 +_Atomic int64_t g_hb_out_wall;
++int64_t g_tl_min_us = 60000000;           /* T-668: a minute of chk_minute(); TEST-ONLY: PTV_TEST_TL_MIN_S */
 +int64_t g_test_vdec_stall_us;   /* TEST-ONLY (PTV_TEST_VDEC_STALL_S, precedent PTV_SLOW_US):
 +                                 * sleep the vdec loop once after 60s of runtime so the
 +                                 * [PTV-STALL] path live-fires in a gate — never ship an
@@ -16704,6 +16715,7 @@ index 0000000000..65587d7c18
 +    /* PTV_DELIVERY_CAP_MS / PTV_DELIVERY_MAXQ override parses moved to resolve_cushions() (0.9.18 M1) */
 +    /* 0.9.18.7: PTV_AF_ACQUIRE_MS (100ms) / PTV_AF_RATE_MS_S (10) internalized —
 +     * see g_af_acquire_us / g_af_rate_us */
++    { const char *ts = getenv("PTV_TEST_TL_MIN_S"); if (ts && atoi(ts) > 0) g_tl_min_us = FFMIN(atoi(ts), 60) * 1000000LL; }
 +    { const char *ts = getenv("PTV_TEST_VDEC_STALL_S"); if (ts && atoi(ts) > 0) g_test_vdec_stall_us = (int64_t)atoi(ts) * 1000000; }   /* TEST-ONLY: [PTV-STALL] live-fire */
 +    { const char *ts = getenv("PTV_TEST_VDEC_STALL_AT_S"); if (ts && atoi(ts) >= 0) g_test_vdec_stall_at_us = (int64_t)atoi(ts) * 1000000; }   /* TEST-ONLY (pre23): stall trigger time; 0 = startup wedge */
 +    /* 0.9.18.7: PTV_PLL_EMA_SHIFT (7) / PTV_PLL_TAU_MS (5000) / PTV_PLL_ACQUIRE_MS (40) /
@@ -16969,10 +16981,10 @@ index 0000000000..65587d7c18
 +}
 diff --git a/fftools/ptvencoder.h b/fftools/ptvencoder.h
 new file mode 100644
-index 0000000000..8caee127ae
+index 0000000000..9b2fd686dc
 --- /dev/null
 +++ b/fftools/ptvencoder.h
-@@ -0,0 +1,2550 @@
+@@ -0,0 +1,2551 @@
 +#ifndef FFTOOLS_PTVENCODER_H
 +#define FFTOOLS_PTVENCODER_H
 +
@@ -19351,6 +19363,7 @@ index 0000000000..8caee127ae
 +extern int     g_glueclass;              /* the whole classifier; PTV_NO_GLUECLASS=1 reverts wholesale */
 +extern int     g_nbs_fill;               /* §3 starvation silence-fill — OPT-IN (PTV_NBS_FILL=1; owner Q2) */
 +extern int     g_hold_fill;              /* 2.0.0-pre6: audio silence while input 0 holds (PTV_NO_SRC_FILL=1 off) */
++extern int64_t g_tl_min_us;              /* T-668: a minute of the timeline's slow check (60 s; shorter in tests) */
 +extern int     g_copy_gapfill;           /* 2.0.0-pre9.4 (T-083): copied AC-3 stays continuous while video flows
 +                                          * (PTV_NO_COPY_GAPFILL=1 off) */
 +extern int     g_glue_htol;              /* §2.3 label-health tolerance, percent (5; PTV_GLUE_HTOL_PCT — TEST/tuning) */
@@ -37522,10 +37535,10 @@ index 0000000000..ca9aa42f3b
 +}
 diff --git a/fftools/ptvencoder_legend.c b/fftools/ptvencoder_legend.c
 new file mode 100644
-index 0000000000..23efb86773
+index 0000000000..8a8be7f773
 --- /dev/null
 +++ b/fftools/ptvencoder_legend.c
-@@ -0,0 +1,1002 @@
+@@ -0,0 +1,1003 @@
 +#include <stdio.h>
 +#include <stdlib.h>
 +#include <string.h>
@@ -37839,7 +37852,8 @@ index 0000000000..23efb86773
 +        av_log(NULL, AV_LOG_INFO,
 +            "             `--` also for sound with a step of its own labels not answered ([PTV-TL] 'to be\n"
 +            "             checked' .. 'was a relabel' / 'was sound sent twice' / 'was taken back'; after 'is not\n"
-+            "             answered' it stays until the source is opened again, the sound may be off)\n");
++            "             answered' it stays until the sound was back at its known place for 5 min, or the source is\n"
++            "             opened again; the sound may be off)\n");
 +    av_log(NULL, AV_LOG_INFO,
 +        "  corr       (1.0.1-pre14, only when nonzero/engaged) residual-sync\n"
 +        "             CORRECTOR cumulative resampler trim (ms; `*` = actively integrating). The\n"
@@ -41507,10 +41521,10 @@ index 0000000000..a10d9d0bed
 +}
 diff --git a/fftools/ptvencoder_timeline.c b/fftools/ptvencoder_timeline.c
 new file mode 100644
-index 0000000000..6ba13b4a81
+index 0000000000..3b94522222
 --- /dev/null
 +++ b/fftools/ptvencoder_timeline.c
-@@ -0,0 +1,2546 @@
+@@ -0,0 +1,2648 @@
 +/*
 + * ptvencoder — 2.1 T-409: the program timeline, source stage (M_in).
 + *
@@ -41575,6 +41589,12 @@ index 0000000000..6ba13b4a81
 +                                     * the mux has caught up (measured 0.3-1.5 s) */
 +#define TL_CHK_MAX    20000000      /* not answered by here (picture time: no picture, no answer); a place from before an event is
 +                                     * a reference, and a step can be taken back, for as long */
++/* 2.4.2 T-668: its place minute by minute, for a question that ended unanswered (chk_minute) */
++#define TL_MIN_N      480           /* readings a minute holds at TL_SKEW_US */
++#define TL_MIN_LEAST  30            /* fewer are no minute (a pause) */
++#define TL_MIN_TOL    40000         /* ... each this near, whatever its steps say they left: some are seen by no one */
++#define TL_MIN_GAP    5000000       /* no reading for so long: a new minute (the sound was away) */
++#define TL_MIN_K      5             /* so many steady minutes before the step, so many in a row back at their place after it */
 +#define TL_CHK_WAIT   10000000      /* T-686: so long after the first step the sound's lateness waits for the answer (6.5 s at best) */
 +#define TL_CHK_BACK   150000        /* ... from this size: smaller ones happen by themselves (holes, jitter) */
 +#define TL_CHK_MIN    40000         /* a smaller step moves nothing worth a new reference */
@@ -41663,6 +41683,11 @@ index 0000000000..6ba13b4a81
 +    int64_t chk_wref, chk_k, chk_dev;         /* ... while the program offset is chk_k; chk_ref is this steady */
 +    int64_t chk_gone;                         /* its sound dropped here past its path's end: no step of its next packet, which
 +                                               * uses it up (path_take, release) */
++    int64_t mnt[TL_MIN_N], mnt_v, mnt_l;      /* T-668: the readings of the current minute, its first and last at these v_run ... */
++    int     mnt_n;
++    int64_t mnt_ref[TL_MIN_K], mnt_rep;       /* ... the medians of the last minutes without a question, with this repair on it ... */
++    int64_t mnt_rv;                           /* ... when the last of them ended ... */
++    int     mnt_refs, mnt_run;                /* ... how many; the minutes in a row at their place since it ended unanswered */
 +    int     er_past;                          /* T-661: past the span the last program event erased (er_lo/er_hi) — its own:
 +                                               * the first audio past it ended it for the others */
 +} TlStream;
@@ -42157,9 +42182,12 @@ index 0000000000..6ba13b4a81
 + *                    the reference right before the step, its sound judged
 + * OPEN               20 s of pictures, its own sound there or not (none while   UNANSWERED, one warning; not while a window
 + *                    they are away: T-658, an outage's sound comes first)     is open: its step may count (T-662)
-+ * UNANSWERED         anything but a reopen                                     UNANSWERED
++ * UNANSWERED         5 minutes of pictures in a row at the place of the 5      NONE, labels stay as sent
++ *                    before the question, where that is known (chk_minute)
++ * UNANSWERED         a step, its own or the pictures'                          UNANSWERED, the minutes are counted anew
++ * UNANSWERED         anything else but a reopen                                UNANSWERED
 + * A source that steps every < 20 s keeps the question open: accepted. Its labels go out as sent, lipsync= says --, one line
-+ * per step; a limit from the first step would end in UNANSWERED for good what the next quiet 6.5 s can still answer.
++ * per step; a limit from the first step would end in UNANSWERED what the next quiet 6.5 s can still answer.
 + * A step is no step where the stream's own silence or its sound dropped here explains it (a hole), or the program clock's
 + * mute decides it.
 + * OPEN and UNANSWERED: every packet sent says so (ptv_demux_dispatch), its frames take it to lipsync= and the sync check.
@@ -42198,6 +42226,76 @@ index 0000000000..6ba13b4a81
 +        qsort(v, n, sizeof(*v), cmp_i64);
 +        m[j] = (v[(n - 1) / 2] + v[n / 2]) / 2;
 +    }
++    return 1;
++}
++
++/* T-668: the place of its last minutes before the question */
++static int mnt_place(const TlStream *s, int64_t *ref)
++{
++    int64_t m[TL_MIN_K];
++    if (s->mnt_refs < TL_MIN_K)
++        return 0;
++    memcpy(m, s->mnt_ref, sizeof(m));
++    qsort(m, TL_MIN_K, sizeof(*m), cmp_i64);
++    *ref = m[TL_MIN_K / 2];
++    return FFMAX(m[TL_MIN_K - 1] - *ref, *ref - m[0]) <= TL_MIN_TOL;
++}
++
++/* ... which events that left no whole minute for two by v have made too old: not its last place */
++static int mnt_old(const TlStream *s, int64_t v)
++{
++    return v - s->mnt_rv > 2 * g_tl_min_us + TL_MIN_GAP;
++}
++
++/* T-668: a source whose sound has no steady place over seconds (big PES, a muxer that catches up slowly) often has one over
++ * minutes: the medians of 60 s of 125 ms readings. Asking the 5 s question on and on would some day find a relabel "back" by
++ * chance. Simulated on 14 real series of 24-80 min, asked every minute to their end: 120 ms off taken for back in 0.1 %
++ * (0.7 % at worst), sound that is back found on 13 of them (always on the steady ones, 9-78 % on the others). A source without a
++ * steady minute (NATiV: its place moves by up to 1.2 s from one to the next) is never answered: status only, no repair ever.
++ * A minute, and the 5 back at its place, lie between two events: what came before says nothing about after (tl_event, below).
++ * Not seen: a mux that moves its sound and relabels it back by as much in the same minute, before the 5.
++ * Takes one reading; 1 = this ended the wait */
++static int chk_minute(TlStream *s, int64_t d, int64_t v)
++{
++    int64_t m, ref;
++    int n;
++    if (s->chk == TL_CHK_OPEN || v - s->mnt_l > TL_MIN_GAP)
++        s->mnt_n = s->mnt_run = 0;
++    if (s->chk == TL_CHK_NONE && (v - s->mnt_l > TL_MIN_GAP || mnt_old(s, v)))
++        s->mnt_refs = 0;
++    s->mnt_l = v;
++    if (s->chk == TL_CHK_OPEN)
++        return 0;
++    if ((n = s->mnt_n) && v - s->mnt_v >= g_tl_min_us) {
++        qsort(s->mnt, n, sizeof(*s->mnt), cmp_i64);
++        m = s->mnt[n / 2];
++        s->mnt_n = 0;
++        if (s->chk == TL_CHK_NONE) {
++            if (s->rep_us != s->mnt_rep || n < TL_MIN_LEAST)
++                s->mnt_refs = 0;
++            s->mnt_rep = s->rep_us;
++            if (n >= TL_MIN_LEAST) {
++                memmove(s->mnt_ref + 1, s->mnt_ref, (TL_MIN_K - 1) * sizeof(*s->mnt_ref));
++                s->mnt_ref[0] = m;
++                s->mnt_refs   = FFMIN(s->mnt_refs + 1, TL_MIN_K);
++                s->mnt_rv     = v;
++            }
++        } else {
++            if (n >= TL_MIN_LEAST && mnt_place(s, &ref) && llabs(m - ref) <= TL_MIN_TOL)
++                s->mnt_run++;
++            else
++                s->mnt_run = 0;
++        }
++    }
++    if (!s->mnt_n)
++        s->mnt_v = v;
++    if (s->mnt_n < TL_MIN_N)
++        s->mnt[s->mnt_n++] = d;
++    if (s->chk != TL_CHK_UNANSWERED || s->mnt_run < TL_MIN_K)
++        return 0;
++    s->chk     = TL_CHK_NONE;
++    s->mnt_rep = s->rep_us;
++    s->mnt_run = s->mnt_refs = 0;              /* the next step is measured against the minutes from here on */
 +    return 1;
 +}
 +
@@ -42301,6 +42399,7 @@ index 0000000000..6ba13b4a81
 +            s->chk_keep_ok = 1;
 +        }
 +        chk_again(t, s);
++        s->mnt_n = s->mnt_run = 0;
 +    }
 +}
 +
@@ -42308,9 +42407,10 @@ index 0000000000..6ba13b4a81
 +{
 +    TlStream *s = &t->st[si];
 +    s->chk = TL_CHK_UNANSWERED;
++    s->mnt_n = s->mnt_run = 0;
 +    t->ev_n++;
 +    av_log(NULL, AV_LOG_WARNING, "[PTV-TL] in%d event #%"PRId64" (stream %d): its step %+.3f s is not answered (%s) — labels "
-+           "stay as sent, the sound may be off; lipsync= reads -- for it until the source is opened again\n",
++           "stay as sent, the sound may be off; lipsync= reads -- for it until it was at its place from before for 5 min (where known), or the source is opened again\n",
 +           d->rsync_slot, t->ev_n, si, s->chk_s / 1e6, why);
 +}
 +
@@ -42332,7 +42432,7 @@ index 0000000000..6ba13b4a81
 +            chk_unanswered(d, t, i, vmove ? "the video moved to another stream" : "no steady place against the pictures "
 +                           "in time");
 +        if (ro != t->reop_wc || vmove)
-+            s->skew_n = s->chk_keep_ok = s->chk_moved = 0;
++            s->skew_n = s->chk_keep_ok = s->chk_moved = s->mnt_n = s->mnt_refs = s->mnt_run = 0;
 +    }
 +    if (ro != t->reop_wc || vmove)
 +        t->v_us = AV_NOPTS_VALUE;              /* no reading against a picture from before */
@@ -42355,8 +42455,18 @@ index 0000000000..6ba13b4a81
 +    TlStream *s = &t->st[si];
 +    if (s->chk == TL_CHK_OPEN && s->chk_wall && jv)
 +        chk_wall_off(s);                       /* also where the sound stepped with them (js 0) */
-+    if (!js || s->chk == TL_CHK_UNANSWERED || (s->chk == TL_CHK_NONE && llabs(js) < TL_CHK_MIN))
++    if (!js || (s->chk != TL_CHK_OPEN && llabs(js) < TL_CHK_MIN))
 +        return;
++    /* T-668: the minutes from before are the reference from the first step of a question on; without a question its place is
++     * another now. A repair taken back (js) leaves its labels as they were. Old by its last reading: an outage does not count */
++    s->mnt_n = s->mnt_run = 0;
++    if (s->chk == TL_CHK_NONE && (end == AV_NOPTS_VALUE || s->rep_us - (s->chk_isret ? js : 0) != s->mnt_rep ||
++                                   (s->skew_n && mnt_old(s, s->skew[0].v))))
++        s->mnt_refs = 0;
++    if (s->chk == TL_CHK_UNANSWERED) {
++        s->chk_s += js;
++        return;
++    }
 +    chk_settled(t, s);
 +    if (s->chk == TL_CHK_OPEN) {
 +        s->chk_s += js;
@@ -42367,7 +42477,9 @@ index 0000000000..6ba13b4a81
 +         * from before, no relabel, however steady it was between the two */
 +        int back = s->chk_moved && (s->chk_moved > 0) != (js > 0);
 +        int same = back || !s->chk_moved;
-+        int64_t dev = chk_place(s, end, 0, &s->chk_ref);
++        int64_t dev = chk_place(s, end, 0, &s->chk_ref), mref;
++        if (dev != INT64_MAX && mnt_place(s, &mref) && llabs(s->chk_ref - mref) > TL_MIN_TOL + dev)
++            s->mnt_refs = 0;                   /* T-668: it had left the place of its minutes already */
 +        s->chk_dev   = dev;
 +        s->chk_k     = t->k_us;
 +        s->chk_wall  = !back && !jv && dev > chk_tol(js) && dev != INT64_MAX &&
@@ -43549,7 +43661,7 @@ index 0000000000..6ba13b4a81
 +                else if (t->st[si].wit_no)
 +                    av_bprintf(&bp, ", the pictures did not run on past it");
 +                else if (t->st[si].chk_new)
-+                    av_bprintf(&bp, t->st[si].chk == TL_CHK_UNANSWERED ? ", not checked until the source is opened again" :
++                    av_bprintf(&bp, t->st[si].chk == TL_CHK_UNANSWERED ? ", not answered: lipsync= reads --" :
 +                               ", to be checked against the pictures");
 +                av_bprintf(&bp, "]");
 +            }
@@ -44006,6 +44118,10 @@ index 0000000000..6ba13b4a81
 +    }
 +    if (skew_add(s, tl_skew(d, t, pkt, s_us), s_us - nw, t->v_run)) {
 +        int64_t rp = s->chk == TL_CHK_OPEN ? chk_answer(d, t, si) : 0;
++        if (!rp && chk_minute(s, s->skew[0].d, t->v_run)) {     /* status only: no event for the audio thread */
++            av_log(NULL, AV_LOG_INFO, "[PTV-TL] in%d stream %d: its step %+.3f s: back at its place from before it for "
++                   "5 min, labels stay as sent; lipsync= reads it again\n", d->rsync_slot, si, s->chk_s / 1e6);
++        }
 +        if (rp) {
 +            int j;
 +            s->rep_us += rp;
@@ -44020,7 +44136,7 @@ index 0000000000..6ba13b4a81
 +                s->skew[j].d += rp;
 +                s->skew[j].w += rp;
 +            }
-+            s->skew_rep = s->rep_us;
++            s->skew_rep = s->mnt_rep = s->rep_us;   /* the minutes from before it: its place again, with this repair */
 +        }
 +    }
 +    path_take(s, s_us, nw);
